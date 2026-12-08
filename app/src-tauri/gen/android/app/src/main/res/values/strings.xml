@@ -1,0 +1,6 @@
+<resources>
+    <!-- 桌面上显示在应用列表 / 任务切换器里的名字。productName 保持 app 是为了不动
+         已有的安装包与 exe 文件名（便携版目录里的产物名也跟着它），只有标签换中文。 -->
+    <string name="app_name">"笔记软件"</string>
+    <string name="main_activity_title">"笔记软件"</string>
+</resources>

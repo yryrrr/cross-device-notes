@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="github">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <!-- viewport-fit=cover：让页面铺到刘海屏/圆角屏边缘，配合 CSS 里的
+         env(safe-area-inset-*) 把内容避开刘海和手势条 -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <title>跨设备笔记软件</title>
+    <script>
+      // 在 React 挂载前先把上次选的主题贴到 <html>，否则深色用户会看到一帧白闪。
+      // 这里与 src/themes.ts 共用同一份 localStorage 键名。
+      (function () {
+        try {
+          var saved = localStorage.getItem("note-app.theme");
+          if (saved) document.documentElement.dataset.theme = saved;
+        } catch (e) {
+          /* 忽略：读不到就用 html 标签上的默认主题 */
+        }
+      })();
+    </script>
+    <style>
+      /* 首屏兜底底色：CSS 尚未加载完成时不出现白底闪一下 */
+      html,
+      body {
+        margin: 0;
+        background: #ffffff;
+      }
+      html[data-theme="night"],
+      html[data-theme="nocturne"] {
+        background: #211d25;
+      }
+    </style>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

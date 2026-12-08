@@ -1,0 +1,63 @@
+# 依赖与构建产物
+node_modules/
+dist/
+dist-ssr/
+target/
+
+# 本地构建环境（体积巨大，且是每台机器各自的路径）
+.cargo-home/
+.cargo/
+.gradle-home/
+.pnpm-home/
+.pnpm-store/
+.toolchain/
+.localappdata/
+.cache/
+tools/android-dl/
+
+# Rust
+**/target/
+*.pdb
+
+# Android 构建产物与大文件（gen/android 里只有脚手架值得入库）
+app/src-tauri/gen/android/app/build/
+app/src-tauri/gen/android/.gradle/
+app/src-tauri/gen/android/build/
+app/src-tauri/gen/android/local.properties
+# 前端产物会被 tauri android 打包进 assets，属于生成物
+app/src-tauri/gen/android/app/src/main/assets/
+**/*.apk
+**/*.aab
+**/*.idsig
+**/*.jks
+**/*.keystore
+
+# 运行时数据（本地笔记库索引、WebView2 缓存、日志）
+便携版/note-app-data/
+便携版/webview2-data/
+便携版/startup.log
+便携版/nohup.out
+*.log
+
+# 第三方参考源码（体积大，不入库；需要时按 docs/开发计划.md 自行获取）
+Typora源码/
+
+# 便携版二进制由 CI 或本地打包产出，不入库
+便携版/*.exe
+便携版/android/
+
+# 编辑器
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.sw?
+
+# 本地临时产物
+.preview/
+tmp/
+*.tmp
+
+# npm 配置可能含私有 registry 凭证，不入库
+.npmrc

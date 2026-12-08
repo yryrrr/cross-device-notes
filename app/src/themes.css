@@ -1,0 +1,481 @@
+/* 主题变量表
+ *
+ * 全站颜色只走这里的 var(--*)，组件 CSS 里不再出现字面量色值。
+ * 每套主题同时声明 color-scheme，让原生控件（滚动条、复选框、日期选择器）
+ * 跟着一起变深/变浅——这是「深色无法全页面」的另一半原因。
+ *
+ * 主题来自 Typora 内置主题的取色（github / night / newsprint / pixyll / whitey）
+ * 与 nocturne 主题（suhan42/typora-nocturne-theme）的调色板。
+ */
+
+/* ---------------- 默认：GitHub 浅色 ---------------- */
+:root,
+[data-theme="github"] {
+  color-scheme: light;
+
+  --bg: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-side: #f6f8fa;
+  --bg-hover: #eef1f4;
+  --bg-code: #f6f8fa;
+
+  --text: #1f2328;
+  --text-muted: #57606a;
+  --text-dim: #8c959f;
+
+  --border: #d0d7de;
+  --border-soft: #eaeef2;
+  --border-dashed: #d8dee4;
+
+  --accent: #0969da;
+  --accent-hover: #0b5cb8;
+  --accent-text: #0550ae;
+  --accent-bg: #ddf4ff;
+  --accent-border: #9ecbff;
+  --accent-border-soft: #b6e3ff;
+  --accent-soft: rgba(9, 105, 218, 0.08);
+  --accent-soft-2: rgba(9, 105, 218, 0.1);
+  --accent-soft-3: rgba(9, 105, 218, 0.2);
+  --focus: #1f6feb;
+  --on-accent: #ffffff;
+
+  --danger: #cf222e;
+  --danger-bg: #fff0f0;
+  --danger-bg-strong: #ffebe9;
+  --danger-text: #a40e26;
+
+  --warn: #9a6700;
+  --warn-text: #7a5c00;
+  --warn-bg: #fff8c5;
+  --warn-border: #d4a72c;
+  --warn-border-soft: #f2dfa0;
+
+  --ok: #1a7f37;
+  --ok-bg: #dafbe1;
+  --ok-border: #b7e4c7;
+
+  --mark: #b8c0c8;
+  --overlay: rgba(0, 0, 0, 0.28);
+  --shadow: rgba(0, 0, 0, 0.18);
+
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Microsoft YaHei", sans-serif;
+  --font-doc: var(--font-ui);
+  --font-heading: var(--font-ui);
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Microsoft YaHei", monospace;
+  --doc-size: 16px;
+  --doc-line-height: 1.7;
+  --doc-justify: left;
+  --doc-width: 760px;
+}
+
+/* ---------------- nocturne-bright：淡紫亮色 ---------------- */
+[data-theme="nocturne-bright"] {
+  color-scheme: light;
+
+  --bg: #fbf8ff;
+  --bg-elevated: #ffffff;
+  --bg-side: #f5effa;
+  --bg-hover: #ece3f6;
+  --bg-code: #f0eaf7;
+
+  --text: #2d2834;
+  --text-muted: #4f4859;
+  --text-dim: #817789;
+
+  --border: #e6ddeb;
+  --border-soft: #f0eaf5;
+  --border-dashed: #d3c7e0;
+
+  --accent: #7542bd;
+  --accent-hover: #63339f;
+  --accent-text: #5a2f93;
+  --accent-bg: #f0e6fb;
+  --accent-border: #cbb0e8;
+  --accent-border-soft: #ddcbf0;
+  --accent-soft: rgba(117, 66, 189, 0.08);
+  --accent-soft-2: rgba(117, 66, 189, 0.12);
+  --accent-soft-3: rgba(117, 66, 189, 0.22);
+  --focus: #7542bd;
+  --on-accent: #ffffff;
+
+  --danger: #c33c3c;
+  --danger-bg: #fdecec;
+  --danger-bg-strong: #fadada;
+  --danger-text: #9d2b2b;
+
+  --warn: #9a5a16;
+  --warn-text: #7d4712;
+  --warn-bg: #fdf3e3;
+  --warn-border: #e0bd8c;
+  --warn-border-soft: #efd9b8;
+
+  --ok: #168452;
+  --ok-bg: #e3f6ec;
+  --ok-border: #b3e2c8;
+
+  --mark: #b0a6bc;
+  --overlay: rgba(45, 40, 52, 0.3);
+  --shadow: rgba(45, 40, 52, 0.18);
+
+  --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-doc: var(--font-ui);
+  --font-heading: var(--font-ui);
+  --font-mono: "Cascadia Code", "JetBrains Mono", "Fira Code", ui-monospace,
+    Consolas, monospace;
+  --doc-size: 16px;
+  --doc-line-height: 1.75;
+  --doc-justify: left;
+  --doc-width: 780px;
+}
+
+/* ---------------- night：暗灰，接近原生 Typora night ---------------- */
+[data-theme="night"] {
+  color-scheme: dark;
+
+  --bg: #363b40;
+  --bg-elevated: #3c4247;
+  --bg-side: #2f343a;
+  --bg-hover: #454c53;
+  --bg-code: #2b3035;
+
+  --text: #b8bfc6;
+  --text-muted: #9198a1;
+  --text-dim: #6b7278;
+
+  --border: #4a5058;
+  --border-soft: #41474d;
+  --border-dashed: #555c64;
+
+  --accent: #4a89dc;
+  --accent-hover: #5b95e0;
+  --accent-text: #9ec5f2;
+  --accent-bg: #2c3b4d;
+  --accent-border: #3f5b7d;
+  --accent-border-soft: #35485f;
+  --accent-soft: rgba(74, 137, 220, 0.14);
+  --accent-soft-2: rgba(74, 137, 220, 0.2);
+  --accent-soft-3: rgba(74, 137, 220, 0.32);
+  --focus: #5b95e0;
+  --on-accent: #ffffff;
+
+  --danger: #e06c75;
+  --danger-bg: #3d2b2d;
+  --danger-bg-strong: #4a3235;
+  --danger-text: #f2a1a8;
+
+  --warn: #e5c07b;
+  --warn-text: #f0d29b;
+  --warn-bg: #3d3728;
+  --warn-border: #6b5a33;
+  --warn-border-soft: #55482a;
+
+  --ok: #98c379;
+  --ok-bg: #2f3a2c;
+  --ok-border: #4a5c44;
+
+  --mark: #6b7278;
+  --overlay: rgba(0, 0, 0, 0.5);
+  --shadow: rgba(0, 0, 0, 0.4);
+
+  --font-ui: "Lucida Grande", "Corbel", -apple-system, "Segoe UI",
+    "Microsoft YaHei", sans-serif;
+  --font-doc: var(--font-ui);
+  --font-heading: "Lucida Grande", "Corbel", -apple-system, "Microsoft YaHei",
+    sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  --doc-size: 16px;
+  --doc-line-height: 1.75;
+  --doc-justify: left;
+  --doc-width: 820px;
+}
+
+/* ---------------- nocturne：暗紫 ---------------- */
+[data-theme="nocturne"] {
+  color-scheme: dark;
+
+  --bg: #211d25;
+  --bg-elevated: #28242e;
+  --bg-side: #1d1a21;
+  --bg-hover: #322c3b;
+  --bg-code: #19161d;
+
+  --text: #e8e6ec;
+  --text-muted: #b3aeba;
+  --text-dim: #938f9b;
+
+  --border: #2e2935;
+  --border-soft: #272331;
+  --border-dashed: #3a3344;
+
+  --accent: #b080ff;
+  --accent-hover: #c39bff;
+  --accent-text: #d4c5f9;
+  --accent-bg: #302838;
+  --accent-border: #4a3d5c;
+  --accent-border-soft: #3b3149;
+  --accent-soft: rgba(176, 128, 255, 0.12);
+  --accent-soft-2: rgba(176, 128, 255, 0.18);
+  --accent-soft-3: rgba(176, 128, 255, 0.32);
+  --focus: #b080ff;
+  --on-accent: #1b1720;
+
+  --danger: #ff8080;
+  --danger-bg: #3a2528;
+  --danger-bg-strong: #472c30;
+  --danger-text: #ffb3b3;
+
+  --warn: #ffcf99;
+  --warn-text: #ffd9ad;
+  --warn-bg: #3a3226;
+  --warn-border: #6b5735;
+  --warn-border-soft: #55452b;
+
+  --ok: #80ffb5;
+  --ok-bg: #23392f;
+  --ok-border: #3d5c4c;
+
+  --mark: #4a4353;
+  --overlay: rgba(0, 0, 0, 0.55);
+  --shadow: rgba(0, 0, 0, 0.45);
+
+  --font-ui: "Inter", -apple-system, "Segoe UI", "Noto Sans CJK SC",
+    "Microsoft YaHei", sans-serif;
+  --font-doc: var(--font-ui);
+  --font-heading: "Noto Serif CJK SC", "Source Han Serif SC", "Songti SC",
+    "SimSun", serif;
+  --font-mono: "Cascadia Code", "Fira Code", "JetBrains Mono", ui-monospace,
+    Consolas, monospace;
+  --doc-size: 16px;
+  --doc-line-height: 1.8;
+  --doc-justify: left;
+  --doc-width: 800px;
+}
+
+/* ---------------- newsprint：暖米色衬线 ---------------- */
+[data-theme="newsprint"] {
+  color-scheme: light;
+
+  --bg: #f3f2ee;
+  --bg-elevated: #faf9f6;
+  --bg-side: #e9e7e1;
+  --bg-hover: #e0ddd5;
+  --bg-code: #e9e7e1;
+
+  --text: #1f0909;
+  --text-muted: #4a3f3f;
+  --text-dim: #7a6f6f;
+
+  --border: #cdc9c0;
+  --border-soft: #e0ddd5;
+  --border-dashed: #bdb8ae;
+
+  --accent: #065588;
+  --accent-hover: #04466e;
+  --accent-text: #054a77;
+  --accent-bg: #dfe7ee;
+  --accent-border: #9db6c9;
+  --accent-border-soft: #bccfdd;
+  --accent-soft: rgba(6, 85, 136, 0.08);
+  --accent-soft-2: rgba(6, 85, 136, 0.12);
+  --accent-soft-3: rgba(6, 85, 136, 0.22);
+  --focus: #065588;
+  --on-accent: #ffffff;
+
+  --danger: #a4252a;
+  --danger-bg: #f6e3e2;
+  --danger-bg-strong: #efd2d1;
+  --danger-text: #8a1c20;
+
+  --warn: #7a5a12;
+  --warn-text: #664a0e;
+  --warn-bg: #f5eed6;
+  --warn-border: #cbb483;
+  --warn-border-soft: #ddd0b0;
+
+  --ok: #2f6b3d;
+  --ok-bg: #e2eee3;
+  --ok-border: #b8d3bb;
+
+  --mark: #bdb8ae;
+  --overlay: rgba(31, 9, 9, 0.28);
+  --shadow: rgba(31, 9, 9, 0.16);
+
+  --font-ui: "PT Serif", "Times New Roman", Times, "Songti SC", serif;
+  --font-doc: var(--font-ui);
+  --font-heading: var(--font-ui);
+  --font-mono: ui-monospace, Consolas, "Courier New", monospace;
+  --doc-size: 17px;
+  --doc-line-height: 1.6;
+  --doc-justify: left;
+  --doc-width: 680px;
+}
+
+/* ---------------- pixyll：清爽衬线 ---------------- */
+[data-theme="pixyll"] {
+  color-scheme: light;
+
+  --bg: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-side: #f7f7f5;
+  --bg-hover: #eeeeeb;
+  --bg-code: #f3f3f0;
+
+  --text: #333333;
+  --text-muted: #5c5c5c;
+  --text-dim: #8a8a8a;
+
+  --border: #dddddd;
+  --border-soft: #eeeeee;
+  --border-dashed: #c8c8c8;
+
+  --accent: #463f5c;
+  --accent-hover: #332e44;
+  --accent-text: #463f5c;
+  --accent-bg: #ecebf1;
+  --accent-border: #b5b1c4;
+  --accent-border-soft: #cfccdb;
+  --accent-soft: rgba(70, 63, 92, 0.07);
+  --accent-soft-2: rgba(70, 63, 92, 0.12);
+  --accent-soft-3: rgba(70, 63, 92, 0.22);
+  --focus: #463f5c;
+  --on-accent: #ffffff;
+
+  --danger: #b03a3a;
+  --danger-bg: #f8eaea;
+  --danger-bg-strong: #f2dada;
+  --danger-text: #932f2f;
+
+  --warn: #8a6416;
+  --warn-text: #755313;
+  --warn-bg: #f8f1de;
+  --warn-border: #d3b982;
+  --warn-border-soft: #e3d3ae;
+
+  --ok: #2f6b45;
+  --ok-bg: #e5efe7;
+  --ok-border: #bcd4c3;
+
+  --mark: #c8c8c8;
+  --overlay: rgba(0, 0, 0, 0.28);
+  --shadow: rgba(0, 0, 0, 0.16);
+
+  --font-ui: "Merriweather", "PT Serif", Georgia, "Times New Roman",
+    "STSong", serif;
+  --font-doc: var(--font-ui);
+  --font-heading: var(--font-ui);
+  --font-mono: ui-monospace, Consolas, "Courier New", monospace;
+  --doc-size: 17px;
+  --doc-line-height: 1.65;
+  --doc-justify: left;
+  --doc-width: 914px;
+}
+
+/* ---------------- whitey：极简正文两端对齐 ---------------- */
+[data-theme="whitey"] {
+  color-scheme: light;
+
+  --bg: #fefefe;
+  --bg-elevated: #ffffff;
+  --bg-side: #f7f7f5;
+  --bg-hover: #efefec;
+  --bg-code: #f4f4f2;
+
+  --text: #333333;
+  --text-muted: #575757;
+  --text-dim: #838383;
+
+  --border: #dcdcdc;
+  --border-soft: #ececec;
+  --border-dashed: #c6c6c6;
+
+  --accent: #2484c1;
+  --accent-hover: #1b6b9e;
+  --accent-text: #1b6b9e;
+  --accent-bg: #e6f1f8;
+  --accent-border: #a6cde4;
+  --accent-border-soft: #c4dff0;
+  --accent-soft: rgba(36, 132, 193, 0.08);
+  --accent-soft-2: rgba(36, 132, 193, 0.12);
+  --accent-soft-3: rgba(36, 132, 193, 0.22);
+  --focus: #2484c1;
+  --on-accent: #ffffff;
+
+  --danger: #b03a3a;
+  --danger-bg: #f8eaea;
+  --danger-bg-strong: #f2dada;
+  --danger-text: #932f2f;
+
+  --warn: #8a6416;
+  --warn-text: #755313;
+  --warn-bg: #f8f1de;
+  --warn-border: #d3b982;
+  --warn-border-soft: #e3d3ae;
+
+  --ok: #2f6b45;
+  --ok-bg: #e5efe7;
+  --ok-border: #bcd4c3;
+
+  --mark: #c6c6c6;
+  --overlay: rgba(0, 0, 0, 0.28);
+  --shadow: rgba(0, 0, 0, 0.16);
+
+  --font-ui: "Vollkorn", Palatino, Times, "Songti SC", serif;
+  --font-doc: var(--font-ui);
+  --font-heading: var(--font-ui);
+  --font-mono: Consolas, Menlo, Monaco, monospace;
+  --doc-size: 19px;
+  --doc-line-height: 1.55;
+  --doc-justify: justify;
+  --doc-width: 960px;
+}
+
+/* ---------------- 全局兜底 ---------------- */
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+}
+
+body {
+  font-family: var(--font-ui);
+}
+
+::selection {
+  background: var(--accent-soft-3);
+}
+
+/* 原生控件跟随主题（暗色主题下滚动条/输入框/复选框不再白底）
+ *
+ * 只靠 color-scheme 还不够：WebView2 对 textarea/input 的默认底色处理
+ * 在部分版本仍是白底，所以这里显式给一遍底色。选择器刻意只用标签名，
+ * 具体组件的 padding/边框仍由 App.css 决定。
+ */
+input,
+textarea,
+select,
+button {
+  font-family: inherit;
+  color: inherit;
+}
+
+input:not([type="checkbox"]):not([type="radio"]),
+textarea,
+select {
+  background: var(--bg-elevated);
+}
+
+/* 占位符在暗底上要够淡但不能消失 */
+::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+
+/* 滚动条：Chromium 的 scrollbar-color 只认具体颜色，不能写 var 的简写形式，
+   所以用两段式（thumb / track）分别取变量。 */
+* {
+  scrollbar-color: var(--border) transparent;
+  scrollbar-width: thin;
+}

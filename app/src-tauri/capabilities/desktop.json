@@ -1,0 +1,13 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop-shortcuts",
+  "description": "桌面端专属能力：全局快捷键（R6 快速捕捉）。tauri-plugin-global-shortcut 在移动端整个 crate 是空的，权限表里也没有这些项，所以必须限定平台，否则 Android 构建会在权限校验阶段失败。",
+  "platforms": ["windows", "macOS", "linux"],
+  "windows": ["main"],
+  "permissions": [
+    "global-shortcut:default",
+    "global-shortcut:allow-register",
+    "global-shortcut:allow-unregister",
+    "global-shortcut:allow-is-registered"
+  ]
+}

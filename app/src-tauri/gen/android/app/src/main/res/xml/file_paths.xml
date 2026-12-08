@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+  <external-path name="my_images" path="." />
+  <cache-path name="my_cache_images" path="." />
+  <!-- 导出 zip 落在 app_cache_dir()（cache-path 覆盖），
+       export_vault_zip 的兜底分支会用 app_data_dir()（files-path），
+       两条路都要能被 FileProvider 分享出去，否则分享会抛 IllegalArgumentException。 -->
+  <files-path name="app_files" path="." />
+</paths>
