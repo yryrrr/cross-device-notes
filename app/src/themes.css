@@ -8,6 +8,10 @@
  * 与 nocturne 主题（suhan42/typora-nocturne-theme）的调色板。
  */
 
+/* 排版尺寸（标题字号/行高/边距/文档宽度）由 Typora 原版 CSS 提取而来。
+ * 生成脚本：scripts/extract-typora-theme.mjs，勿在本文件重复写死这些数字。 */
+@import "./typora-metrics.css";
+
 /* ---------------- 默认：GitHub 浅色 ---------------- */
 :root,
 [data-theme="github"] {
@@ -64,10 +68,7 @@
   --font-heading: var(--font-ui);
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
     "Microsoft YaHei", monospace;
-  --doc-size: 16px;
-  --doc-line-height: 1.7;
   --doc-justify: left;
-  --doc-width: 760px;
 }
 
 /* ---------------- nocturne-bright：淡紫亮色 ---------------- */
@@ -129,6 +130,7 @@
   --doc-line-height: 1.75;
   --doc-justify: left;
   --doc-width: 780px;
+  --doc-width-wide: 940px;
 }
 
 /* ---------------- night：暗灰，接近原生 Typora night ---------------- */
@@ -186,10 +188,7 @@
   --font-heading: "Lucida Grande", "Corbel", -apple-system, "Microsoft YaHei",
     sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
-  --doc-size: 16px;
-  --doc-line-height: 1.75;
   --doc-justify: left;
-  --doc-width: 820px;
 }
 
 /* ---------------- nocturne：暗紫 ---------------- */
@@ -252,6 +251,7 @@
   --doc-line-height: 1.8;
   --doc-justify: left;
   --doc-width: 800px;
+  --doc-width-wide: 960px;
 }
 
 /* ---------------- newsprint：暖米色衬线 ---------------- */
@@ -307,10 +307,7 @@
   --font-doc: var(--font-ui);
   --font-heading: var(--font-ui);
   --font-mono: ui-monospace, Consolas, "Courier New", monospace;
-  --doc-size: 17px;
-  --doc-line-height: 1.6;
   --doc-justify: left;
-  --doc-width: 680px;
 }
 
 /* ---------------- pixyll：清爽衬线 ---------------- */
@@ -367,10 +364,7 @@
   --font-doc: var(--font-ui);
   --font-heading: var(--font-ui);
   --font-mono: ui-monospace, Consolas, "Courier New", monospace;
-  --doc-size: 17px;
-  --doc-line-height: 1.65;
   --doc-justify: left;
-  --doc-width: 914px;
 }
 
 /* ---------------- whitey：极简正文两端对齐 ---------------- */
@@ -426,10 +420,7 @@
   --font-doc: var(--font-ui);
   --font-heading: var(--font-ui);
   --font-mono: Consolas, Menlo, Monaco, monospace;
-  --doc-size: 19px;
-  --doc-line-height: 1.55;
   --doc-justify: justify;
-  --doc-width: 960px;
 }
 
 /* ---------------- 全局兜底 ---------------- */

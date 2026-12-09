@@ -555,6 +555,10 @@ function App() {
   const handleChange = useCallback(
     (doc: string) => {
       pendingSave.current = doc;
+      // 同步到 React 状态：大纲、字数统计都读 `content`。
+      // 编辑器只在挂载时用 `initialDoc`（见 MarkdownEditor 的 effect），
+      // 所以这里回写不会把用户正在输入的内容冲掉。
+      setContent(doc);
       setSaveState("dirty");
       if (saveTimer.current) clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(() => {

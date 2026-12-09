@@ -1,0 +1,263 @@
+/* ============================================================
+   以下由 scripts/extract-typora-theme.mjs 生成，勿手改。
+   数据源：Typora 内置主题 CSS（github/night/newsprint/pixyll/whitey）
+   重新生成：node scripts/extract-typora-theme.mjs --css --out src/typora-metrics.css
+   ============================================================ */
+
+/* ---- github ---- */
+[data-theme="github"] {
+  --doc-width: 860px;
+  --doc-width-wide: 1024px;
+  --ty-font-body: "Open Sans","Clear Sans", "Helvetica Neue", Helvetica, Arial, 'Segoe UI Emoji', sans-serif;
+  --doc-size: 16px;
+  --doc-line-height: 1.6;
+  --ty-h1-size: 36px;
+  --ty-h1-weight: bold;
+  --ty-h1-line-height: 1.2;
+  --ty-h1-margin-top: 16px;
+  --ty-h1-margin-bottom: 16px;
+  --ty-h1-border: 1px solid #eee;
+  --ty-h2-size: 28px;
+  --ty-h2-weight: bold;
+  --ty-h2-line-height: 1.225;
+  --ty-h2-margin-top: 16px;
+  --ty-h2-margin-bottom: 16px;
+  --ty-h2-border: 1px solid #eee;
+  --ty-h3-size: 24px;
+  --ty-h3-weight: bold;
+  --ty-h3-line-height: 1.43;
+  --ty-h3-margin-top: 16px;
+  --ty-h3-margin-bottom: 16px;
+  --ty-h4-size: 20px;
+  --ty-h4-weight: bold;
+  --ty-h4-line-height: 1.4;
+  --ty-h4-margin-top: 16px;
+  --ty-h4-margin-bottom: 16px;
+  --ty-h5-size: 16px;
+  --ty-h5-weight: bold;
+  --ty-h5-line-height: 1.4;
+  --ty-h5-margin-top: 16px;
+  --ty-h5-margin-bottom: 16px;
+  --ty-h6-size: 16px;
+  --ty-h6-weight: bold;
+  --ty-h6-line-height: 1.4;
+  --ty-h6-margin-top: 16px;
+  --ty-h6-margin-bottom: 16px;
+  --ty-h6-color: #777;
+  --ty-p-margin: 16px;
+  --ty-quote-border: 4px solid #dfe2e5;
+  --ty-quote-padding: 0 15px;
+  --ty-quote-color: #777777;
+  --ty-code-size: 0.9em;
+  --ty-code-padding: 0 2px 0 2px;
+  --ty-code-border: 1px solid #e7eaed;
+  --ty-code-radius: 3px;
+  --ty-code-bg: #f3f4f4;
+  --ty-ul-padding: 30px;
+  --ty-ul-margin: 0.8em 0;
+  --ty-hr-height: 2px;
+  --ty-hr-margin: 16px 0;
+  --ty-hr-bg: #e7e7e7;
+  --ty-link-color: #4183C4;
+}
+
+/* ---- night ---- */
+[data-theme="night"] {
+  --doc-width: 914px;
+  --doc-width-wide: 1024px;
+  --ty-font-body: "Helvetica Neue", Helvetica, Arial, 'Segoe UI Emoji', sans-serif;
+  --doc-size: 16px;
+  --doc-line-height: 1.63;
+  --ty-h1-size: 40px;
+  --ty-h1-weight: normal;
+  --ty-h1-line-height: 1.1;
+  --ty-h1-margin-top: 32px;
+  --ty-h1-margin-bottom: 24px;
+  --ty-h1-color: #DEDEDE;
+  --ty-h2-size: 26.08px;
+  --ty-h2-weight: bold;
+  --ty-h2-line-height: 1.15;
+  --ty-h2-margin-top: 0;
+  --ty-h2-margin-bottom: 24px;
+  --ty-h2-color: #DEDEDE;
+  --ty-h3-size: 18.72px;
+  --ty-h3-weight: bold;
+  --ty-h3-line-height: 1.28;
+  --ty-h3-margin-top: 0;
+  --ty-h3-margin-bottom: 24px;
+  --ty-h3-color: #DEDEDE;
+  --ty-h4-size: 17.92px;
+  --ty-h4-weight: normal;
+  --ty-h4-line-height: 1.23;
+  --ty-h4-margin-top: 0;
+  --ty-h4-margin-bottom: 24px;
+  --ty-h4-color: white;
+  --ty-h5-size: 15.52px;
+  --ty-h5-weight: bold;
+  --ty-h5-line-height: 1.29;
+  --ty-h5-margin-top: 0;
+  --ty-h5-margin-bottom: 24px;
+  --ty-h5-color: #DEDEDE;
+  --ty-h6-size: 14.88px;
+  --ty-h6-weight: normal;
+  --ty-h6-line-height: 1.08;
+  --ty-h6-margin-top: 0;
+  --ty-h6-margin-bottom: 12px;
+  --ty-h6-color: white;
+  --ty-p-margin: 24px;
+  --ty-quote-border: solid 2px #474d54;
+  --ty-quote-padding-left: 1.875rem;
+  --ty-quote-color: #9DA2A6;
+  --ty-code-size: 0.875em;
+  --ty-code-padding: 2px 5px;
+  --ty-code-bg: rgba(0, 0, 0, 0.05);
+  --ty-ul-style: square;
+  --ty-table-margin: 1.5rem;
+  --ty-hr-height: 2px;
+  --ty-hr-margin: 24px 0 !important;
+  --ty-link-color: #e0e0e0;
+}
+
+/* ---- newsprint ---- */
+[data-theme="newsprint"] {
+  --doc-width: 40em;
+  --doc-width-wide: 914px;
+  --ty-font-body: "PT Serif", 'Times New Roman', Times, serif;
+  --doc-size: 16px;
+  --doc-line-height: 1.5;
+  --ty-h1-size: 30px;
+  --ty-h1-weight: normal;
+  --ty-h1-line-height: 0.69;
+  --ty-h1-margin-top: 32px;
+  --ty-h1-margin-bottom: 8px;
+  --ty-h1-border: 1px solid;
+  --ty-h1-padding-bottom: 0.8125em;
+  --ty-h2-size: 21px;
+  --ty-h2-weight: bold;
+  --ty-h2-line-height: 1.15;
+  --ty-h2-margin-top: 36.57px;
+  --ty-h2-margin-bottom: 12px;
+  --ty-h3-size: 21px;
+  --ty-h3-weight: normal;
+  --ty-h3-line-height: 1.15;
+  --ty-h3-margin-top: 36.57px;
+  --ty-h3-margin-bottom: 12px;
+  --ty-h4-size: 18px;
+  --ty-h4-weight: bold;
+  --ty-h4-margin-top: 42.72px;
+  --ty-h4-margin-bottom: 24px;
+  --ty-h5-size: 16px;
+  --ty-h5-weight: bold;
+  --ty-h5-margin-top: 16px;
+  --ty-h5-margin-bottom: 24px;
+  --ty-h6-size: 16px;
+  --ty-h6-weight: bold;
+  --ty-h6-margin-top: 16px;
+  --ty-h6-margin-bottom: 24px;
+  --ty-p-margin: 24px;
+  --ty-quote-border: 5px solid;
+  --ty-quote-padding-left: 1em;
+  --ty-quote-margin-left: 2em;
+  --ty-quote-color: #656565;
+  --ty-quote-style: italic;
+  --ty-code-size: .875em;
+  --ty-code-bg: #dadada;
+  --ty-ul-margin: 0 0 1.5em 1.5em;
+  --ty-ul-style: none;
+  --ty-table-margin: 1.5em;
+  --ty-link-color: #065588;
+}
+
+/* ---- pixyll ---- */
+[data-theme="pixyll"] {
+  --doc-width: 914px;
+  --doc-width-wide: 1100px;
+  --ty-font-body: "Merriweather", "PT Serif", Georgia, "Times New Roman", "STSong", 'Segoe UI Emoji', Serif;
+  --doc-size: 15.75px;
+  --doc-line-height: 1.5;
+  --ty-h1-size: 28px;
+  --ty-h1-weight: bold;
+  --ty-h1-line-height: 1.2;
+  --ty-h1-margin-top: 14px;
+  --ty-h1-margin-bottom: 7px;
+  --ty-h2-size: 21px;
+  --ty-h2-weight: bold;
+  --ty-h2-line-height: 1.2;
+  --ty-h2-margin-top: 14px;
+  --ty-h2-margin-bottom: 7px;
+  --ty-h3-size: 17.5px;
+  --ty-h3-weight: bold;
+  --ty-h3-line-height: 1.2;
+  --ty-h3-margin-top: 14px;
+  --ty-h3-margin-bottom: 7px;
+  --ty-h4-size: 15.82px;
+  --ty-h4-weight: bold;
+  --ty-h4-line-height: 1.2;
+  --ty-h4-margin-top: 14px;
+  --ty-h4-margin-bottom: 7px;
+  --ty-h5-size: 15.75px;
+  --ty-h5-weight: bold;
+  --ty-h5-line-height: 1.2;
+  --ty-h5-margin-top: 14px;
+  --ty-h5-margin-bottom: 7px;
+  --ty-h6-size: 15.75px;
+  --ty-h6-weight: bold;
+  --ty-h6-line-height: 1.2;
+  --ty-h6-margin-top: 14px;
+  --ty-h6-margin-bottom: 7px;
+  --ty-p-margin: 14px;
+  --ty-p-weight: 300;
+  --ty-quote-border: 5px solid #7a7a7a;
+  --ty-quote-padding: 1.33em;
+  --ty-quote-color: #555;
+  --ty-quote-style: italic;
+  --ty-code-color: #7a7a7a;
+  --ty-link-color: #463F5C;
+}
+
+/* ---- whitey ---- */
+[data-theme="whitey"] {
+  --doc-width: 960px;
+  --doc-width-wide: 1100px;
+  --ty-font-body: "Vollkorn", Palatino, Times;
+  --doc-size: 19px;
+  --doc-line-height: 1.4;
+  --ty-h1-size: 57px;
+  --ty-h1-weight: normal;
+  --ty-h1-margin-top: 30.4px;
+  --ty-h1-margin-bottom: 19px;
+  --ty-h1-align: center;
+  --ty-h2-size: 34.2px;
+  --ty-h2-weight: normal;
+  --ty-h2-margin-top: 38px;
+  --ty-h2-margin-bottom: 19px;
+  --ty-h2-align: center;
+  --ty-h3-size: 30.4px;
+  --ty-h3-weight: normal;
+  --ty-h3-margin-top: 57px;
+  --ty-h3-margin-bottom: 19px;
+  --ty-h3-align: center;
+  --ty-h3-style: italic;
+  --ty-h4-size: 26.6px;
+  --ty-h4-margin-top: 19px;
+  --ty-h4-margin-bottom: 19px;
+  --ty-h5-size: 22.8px;
+  --ty-h5-margin-top: 19px;
+  --ty-h5-margin-bottom: 19px;
+  --ty-h6-size: 19px;
+  --ty-h6-margin-top: 19px;
+  --ty-h6-margin-bottom: 19px;
+  --ty-p-margin: 19px;
+  --ty-quote-border: 1px solid #ddd;
+  --ty-quote-padding-left: 1em;
+  --ty-quote-margin-left: 1em;
+  --ty-code-size: .9em;
+  --ty-code-bg: white;
+  --ty-ul-padding: 1.2em;
+  --ty-ul-style: square;
+  --ty-table-margin: 1.333333rem;
+  --ty-hr-height: 1px;
+  --ty-hr-margin: 2em 0;
+  --ty-link-color: #2484c1;
+  --doc-justify: justify;
+}

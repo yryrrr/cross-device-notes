@@ -29,6 +29,7 @@ import { copyToClipboard } from "../lib/clipboard";
 import { openLangMenu } from "../lib/codelang";
 import { openLightbox } from "../lib/lightbox";
 import { clearMermaidCache, currentThemeKind, peekMermaid, renderMermaid } from "../lib/mermaid";
+import { TableWidget, parseRow, type RowData } from "./tableWidget";
 
 /**
  * 主题切换后由外部派发一次，强制重建装饰。
@@ -493,69 +494,25 @@ function renderInline(text: string): string {
 }
 
 /**
- * 表格的「真表格」渲染。
+ * 把表格每行补到同一列数。
  *
- * 为什么不是纯 CSS 换行：Markdown 表格在源码里就是一行行带 `|` 的文本，
- * 各行列宽天然对不齐（中英混排更是必然错位），光靠等宽字体在长单元格下会散。
- * 这里把整块换成 `<table>`，列宽由浏览器算，边框/表头/对齐一次性到位。
- *
- * 与图表、块级公式同一套路：光标碰到的表格退回源码态，
- * 否则用户没法改单元格——选中单元格时它必须是可编辑文本。
+ * `<table>` 里缺格会让整行错位，所以短的补空单元格、长的截断。
+ * 补出来的格子 `from === to === 行尾`，写回时在行尾插入 ` |`，
+ * 效果等同「在最后一列后面补一格」。
  */
-class TableWidget extends WidgetType {
-  constructor(
-    readonly rows: string[][],
-    /** 每列对齐方式，来自分隔行的 `:---:` */
-    readonly aligns: ("left" | "center" | "right" | null)[],
-    /** 表头行数：Markdown 表格恒为 1，留参数是为了将来支持无表头 */
-    readonly headerRows: number,
-  ) {
-    super();
+export function padRows(rows: RowData[], lastLineText: string): void {
+  const cols = rows[0]?.cells.length ?? 0;
+  if (!cols) return;
+  for (const row of rows) {
+    const lineEnd = row.cells.length
+      ? row.cells[row.cells.length - 1].to
+      : // 极端情况：这行一个格子都没解析出来，退到整行末尾
+        (row.cells[0]?.from ?? 0);
+    while (row.cells.length < cols) {
+      row.cells.push({ from: lineEnd, to: lineEnd, raw: "" });
+    }    if (row.cells.length > cols) row.cells.length = cols;
   }
-
-  eq(other: TableWidget): boolean {
-    return (
-      JSON.stringify(other.rows) === JSON.stringify(this.rows) &&
-      JSON.stringify(other.aligns) === JSON.stringify(this.aligns) &&
-      other.headerRows === this.headerRows
-    );
-  }
-
-  toDOM(): HTMLElement {
-    const wrap = document.createElement("div");
-    wrap.className = "cm-md-tableview";
-
-    const table = document.createElement("table");
-    const thead = document.createElement("thead");
-    const tbody = document.createElement("tbody");
-
-    this.rows.forEach((cells, rowIndex) => {
-      const tr = document.createElement("tr");
-      const isHead = rowIndex < this.headerRows;
-      cells.forEach((cell, colIndex) => {
-        const c = document.createElement(isHead ? "th" : "td");
-        // 单元格里的行内 Markdown（粗体/代码/链接）要真的生效，否则表格里
-        // 全是裸露的星号和反引号。这里只做行内语法，不解析块级结构。
-        c.innerHTML = renderInline(cell);
-        const align = this.aligns[colIndex];
-        if (align) c.style.textAlign = align;
-        // 空的表格单元格要留一个不换行的占位，否则整行高度会塌
-        if (!cell.trim()) c.classList.add("cm-md-cell-empty");
-        tr.appendChild(c);
-      });
-      (isHead ? thead : tbody).appendChild(tr);
-    });
-
-    if (thead.childElementCount) table.appendChild(thead);
-    if (tbody.childElementCount) table.appendChild(tbody);
-    wrap.appendChild(table);
-    return wrap;
-  }
-
-  ignoreEvent(): boolean {
-    // 点表格要能把光标送进源码，所以事件必须交给编辑器处理
-    return false;
-  }
+  void lastLineText;
 }
 
 /** 正在渲染中的图表占位（尺寸稳定，避免渲染完成后整篇文字跳动） */
@@ -1240,28 +1197,32 @@ function buildBlockWidgets(state: EditorState): DecorationSet {
       if (inFenceAt(tree, line.from)) continue;
 
       const aligns = parseTableAligns(divider.text);
-      const rows: string[][] = [splitTableRow(line.text)];
       const headerRows = 1;
+      const rows: RowData[] = [parseRow(state.doc, n)];
       let last = divider;
       for (let k = n + 2; k <= total; k++) {
         const next = state.doc.line(k);
         if (!isTableRow(next.text)) break;
-        rows.push(splitTableRow(next.text));
+        rows.push(parseRow(state.doc, k));
         last = next;
       }
-      // 列数按表头对齐，短的补空、长的截断——否则 <table> 会出缺格
-      const cols = rows[0].length;
-      const normalized = rows.map((r) => {
-        const out = r.slice(0, cols);
-        while (out.length < cols) out.push("");
-        return out;
-      });
+      // 列数按表头对齐：短的补空单元格，长的截断，否则 <table> 会缺格
+      padRows(rows, last.text);
 
-      if (touching(line.from, last.to)) continue;
+      // 注意：这里刻意**不**做 `touching()` 剔除。
+      // 表格与图表/公式不同——它不像围栏代码那样「退回源码才能编辑」，
+      // 而是像 Typora 那样始终是真表格，改内容靠单元格自己承接。
+      // 若在这里退回源码，光标一进表就整表散成 `| --- |`，正是要修的病根。
       found.push({
         from: line.from,
         to: last.to,
-        widget: new TableWidget(normalized, aligns, headerRows),
+        widget: new TableWidget({
+          rows,
+          aligns,
+          headerRows,
+          renderInline,
+          blockFrom: last.to,
+        }),
       });
       n += rows.length; // 跳过已并入的表格行
     }

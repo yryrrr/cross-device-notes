@@ -582,14 +582,136 @@ pub fn write_note(root: &str, rel_path: &str, content: &str) -> Result<(), Strin
         fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
     }
     fs::write(&path, content).map_err(|e| {
-        format!(
-            "写入笔记 {} 失败: {e}\n\
-             若这个文件夹是只读的（或被杀毒软件「受控文件夹访问」拦截），\
-             笔记无法保存在这里，请换一个可写文件夹。",
-            path.display()
-        )
+        // 权限类错误补一句诊断：.os error 5) 在 Windows 上有两种完全不同的成因，
+        // 一种是 ACL 没给权限（用户改文件夹属性就能修），另一种是**进程完整性级别太低**
+        // （低完整性进程受 No-Write-Up 策略约束，ACL 给满也写不进去）。后者光看
+        // 错误文本会被误判成「文件夹只读」，所以这里直接把排查方向写进消息。
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            let low_integrity = is_low_integrity_process();
+            format!(
+                "写入笔记 {} 失败: {e}\n\
+                 若这个文件夹是只读的（或被杀毒软件「受控文件夹访问」拦截），\
+                 笔记无法保存在这里，请换一个可写文件夹。{}",
+                path.display(),
+                if low_integrity {
+                    "\n另外：本程序当前的完整性级别是「低」，\
+                     这通常是因为程序所在目录（或 exe 本身）带着 Windows 的\
+                     Low Mandatory Level 标签。低完整性进程无法写入普通目录，\
+                     即使文件权限看起来完全正常。请把程序移到新建的普通目录再运行。"
+                } else {
+                    ""
+                }
+            )
+        } else {
+            format!("写入笔记 {} 失败: {e}", path.display())
+        }
     })
 }
+
+/// 本进程当前是否以**低完整性级别**运行（Windows Mandatory Integrity Control）。
+///
+/// 只对 Windows 有意义；其他平台一律返回 false。
+///
+/// 为什么需要这个判断：Windows 有 No-Write-Up 策略，低完整性进程即使面对
+/// 「Authenticated Users: 完全控制」的目录也会拿到 `ERROR_ACCESS_DENIED (5)`。
+/// 这个错误和真正的权限不足长得一模一样，用户会以为是文件夹只读，排查半天。
+/// 而造成进程低完整性的常见原因，是 exe 所在目录（或 exe 本身）带上了
+/// `Low Mandatory Level` 继承标签 —— 某些沙箱/下载目录会给子项打低标签。
+///
+/// 这里查的是**自身令牌**而不是目标文件：读令牌只需要 `TOKEN_QUERY`，
+/// 而读文件 SACL 需要 `ACCESS_SYSTEM_SECURITY`（仅管理员/备份操作员有），
+/// 普通用户根本问不出来。
+///
+/// 用裸 FFI 而不是引 `windows-sys`：这个 crate 的构建环境走的是内网镜像，
+/// 加一个依赖就要重新解析整个索引（镜像不可达时直接构建失败）。这组 API
+/// 的签名几十年没变过，链接 `advapi32` 即可。
+#[cfg(windows)]
+pub fn is_low_integrity_process() -> bool {
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn OpenProcessToken(
+            process: *mut core::ffi::c_void,
+            desired_access: u32,
+            token: *mut *mut core::ffi::c_void,
+        ) -> i32;
+        fn GetTokenInformation(
+            token: *mut core::ffi::c_void,
+            info_class: u32,
+            info: *mut core::ffi::c_void,
+            len: u32,
+            ret_len: *mut u32,
+        ) -> i32;
+        fn GetSidSubAuthorityCount(sid: *mut core::ffi::c_void) -> *mut u8;
+        fn GetSidSubAuthority(sid: *mut core::ffi::c_void, index: u32) -> *mut u32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut core::ffi::c_void;
+        fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
+        fn LocalAlloc(flags: u32, bytes: usize) -> *mut core::ffi::c_void;
+        fn LocalFree(h: *mut core::ffi::c_void) -> *mut core::ffi::c_void;
+    }
+
+    const TOKEN_QUERY: u32 = 0x0008;
+    /// `TokenIntegrityLevel`（Windows 7+；该枚举值的编号长期稳定）
+    const TOKEN_INTEGRITY_LEVEL: u32 = 25;
+    const LMEM_FIXED: u32 = 0x0000;
+    /// SECURITY_MANDATORY_MEDIUM_RID：低于它就是 Low，会被 No-Write-Up 拦。
+    const MEDIUM_RID: u32 = 0x2000;
+
+    unsafe {
+        let mut token: *mut core::ffi::c_void = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+
+        // 先问长度再分配：TOKEN_MANDATORY_LABEL 的大小随 SID 长度变化。
+        let mut needed: u32 = 0;
+        GetTokenInformation(
+            token,
+            TOKEN_INTEGRITY_LEVEL,
+            std::ptr::null_mut(),
+            0,
+            &mut needed,
+        );
+        if needed == 0 {
+            CloseHandle(token);
+            return false;
+        }
+
+        let buf = LocalAlloc(LMEM_FIXED, needed as usize);
+        if buf.is_null() {
+            CloseHandle(token);
+            return false;
+        }
+
+        let mut low = false;
+        if GetTokenInformation(token, TOKEN_INTEGRITY_LEVEL, buf, needed, &mut needed) != 0 {
+            // TOKEN_MANDATORY_LABEL { Label: SID_AND_ATTRIBUTES { Sid: *mut SID, .. } }
+            // 结构体第一个指针就是 SID。
+            let sid = *(buf as *const *mut core::ffi::c_void);
+            if !sid.is_null() {
+                let count = *GetSidSubAuthorityCount(sid) as u32;
+                if count > 0 {
+                    // 完整性级别 = SID 最后一个 SubAuthority：
+                    // 0x1000 Low / 0x2000 Medium / 0x3000 High / 0x4000 System
+                    let rid = *GetSidSubAuthority(sid, count - 1);
+                    low = rid < MEDIUM_RID;
+                }
+            }
+        }
+
+        LocalFree(buf);
+        CloseHandle(token);
+        low
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_low_integrity_process() -> bool {
+    false
+}
+
 
 /// 清理文件名中的非法字符。
 fn sanitize_name(name: &str) -> String {

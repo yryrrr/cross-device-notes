@@ -305,15 +305,20 @@ body,
 
 .markdown-editor .cm-editor {
   height: 100%;
-  font-size: 16px;
+  font-size: var(--doc-size, 16px);
 }
 
 .markdown-editor .cm-scroller {
   padding: 24px 0;
 }
 
+/* 正文列宽：Typora 是「基础宽度 + 宽屏放大」两档（github 860 → 1024 → 1200）。
+ * 这里用 min() 表达同一件事：窗口够宽时才放宽，否则退回基础档。
+ * 不用 media query 是因为媒体查询判断的是视口宽度，而编辑器可能在侧栏
+ * 展开时变窄，min() 直接按可用宽度算，侧栏一开一合都正确。
+ */
 .markdown-editor .cm-content {
-  max-width: var(--doc-width);
+  max-width: min(var(--doc-width-wide, var(--doc-width, 860px)), 88vw);
   margin: 0 auto;
   padding: 0 24px;
 }
@@ -458,32 +463,75 @@ body,
   padding: 0 2px;
 }
 
-/* 标题：字号逐级递减，行距收紧，对齐 Typora 观感 */
+/* 标题：字号/字重/行高/上下边距全部取自 Typora 原版 CSS。
+ *
+ * 这些 --ty-h*-* 由 scripts/extract-typora-theme.mjs 从 Typora 源码里的
+ * github.css / night.css / ... 解析后生成到 typora-metrics.css，不是手抄的。
+ * 所以「改主题标题大小」这件事应该在生成脚本那一侧做，别在这里写死。
+ *
+ * 注意 CodeMirror 的行是各自独立的块，CSS 外边距不会像文档流那样合并，
+ * 因此 Typora 的 margin-top/margin-bottom 在这里要当 padding 用才等效。
+ */
 .markdown-editor .cm-md-heading {
   font-family: var(--font-heading);
   font-weight: 700;
-  line-height: 1.35;
-  padding-top: 0.6em;
-  padding-bottom: 0.25em;
 }
-.markdown-editor .cm-md-h1 { font-size: 1.9em; }
-.markdown-editor .cm-md-h2 { font-size: 1.55em; }
-.markdown-editor .cm-md-h3 { font-size: 1.3em; }
-.markdown-editor .cm-md-h4 { font-size: 1.13em; }
-.markdown-editor .cm-md-h5 { font-size: 1em; }
-.markdown-editor .cm-md-h6 { font-size: 0.94em; color: var(--text-muted); }
+.markdown-editor .cm-md-h1 {
+  font-size: var(--ty-h1-size, 1.9em);
+  font-weight: var(--ty-h1-weight, 700);
+  line-height: var(--ty-h1-line-height, 1.2);
+  padding-top: var(--ty-h1-margin-top, 0.6em);
+  padding-bottom: var(--ty-h1-margin-bottom, 0.25em);
+}
+.markdown-editor .cm-md-h2 {
+  font-size: var(--ty-h2-size, 1.55em);
+  font-weight: var(--ty-h2-weight, 700);
+  line-height: var(--ty-h2-line-height, 1.225);
+  padding-top: var(--ty-h2-margin-top, 0.6em);
+  padding-bottom: var(--ty-h2-margin-bottom, 0.25em);
+}
+.markdown-editor .cm-md-h3 {
+  font-size: var(--ty-h3-size, 1.3em);
+  font-weight: var(--ty-h3-weight, 700);
+  line-height: var(--ty-h3-line-height, 1.43);
+  padding-top: var(--ty-h3-margin-top, 0.5em);
+  padding-bottom: var(--ty-h3-margin-bottom, 0.2em);
+}
+.markdown-editor .cm-md-h4 {
+  font-size: var(--ty-h4-size, 1.13em);
+  font-weight: var(--ty-h4-weight, 700);
+  line-height: var(--ty-h4-line-height, 1.4);
+  padding-top: var(--ty-h4-margin-top, 0.4em);
+  padding-bottom: var(--ty-h4-margin-bottom, 0.2em);
+}
+.markdown-editor .cm-md-h5 {
+  font-size: var(--ty-h5-size, 1em);
+  font-weight: var(--ty-h5-weight, 700);
+  line-height: var(--ty-h5-line-height, 1.4);
+  padding-top: var(--ty-h5-margin-top, 0.4em);
+  padding-bottom: var(--ty-h5-margin-bottom, 0.2em);
+}
+.markdown-editor .cm-md-h6 {
+  font-size: var(--ty-h6-size, 0.94em);
+  font-weight: var(--ty-h6-weight, 700);
+  line-height: var(--ty-h6-line-height, 1.4);
+  padding-top: var(--ty-h6-margin-top, 0.4em);
+  padding-bottom: var(--ty-h6-margin-bottom, 0.2em);
+  color: var(--ty-h6-color, var(--text-muted));
+}
 
-/* 引用：左侧竖线 + 灰色文字 */
+/* 引用：左侧竖线 + 灰色文字，边框宽度/颜色/缩进取 Typora 原值 */
 .markdown-editor .cm-md-quote {
-  border-left: 3px solid var(--border);
-  padding-left: 14px !important;
-  color: var(--text-muted);
+  border-left: var(--ty-quote-border, 3px solid var(--border));
+  padding-left: var(--ty-quote-padding-left, 14px) !important;
+  color: var(--ty-quote-color, var(--text-muted));
+  font-style: var(--ty-quote-style, normal);
 }
 
 /* 代码块：等宽 + 底色 */
 .markdown-editor .cm-md-code {
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.9em;
+  font-size: var(--ty-code-size, 0.9em);
   background: var(--bg-code);
 }
 
@@ -513,32 +561,43 @@ body,
   opacity: 1;
 }
 
-/* 真表格视图（光标不在表格里时替代源码行）：列宽由浏览器算，
-   中英混排不再错位。样式跟正文同一套变量，换主题自动跟随。 */
+/* 真表格视图：列宽由浏览器算，中英混排不再错位。
+   样式跟正文同一套变量，换主题自动跟随。
+   参照 Typora github 主题（th/td 6px 13px、表头无下边框、偶数行浅底），
+   但把边框改用 --border-soft、表头底色改用 --bg-code 的半透明叠加，
+   好让它在深浅两套主题下都不至于黑成一块。 */
 .markdown-editor .cm-md-tableview {
-  padding: 0.45em 0;
+  padding: 0.5em 0;
   overflow-x: auto;
-  border-radius: 4px;
 }
 .markdown-editor .cm-md-tableview table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 0.95em;
+  /* 表格比正文略小一号：宽表在窄窗口里才不会一上来就横向滚动 */
+  font-size: 0.94em;
 }
 .markdown-editor .cm-md-tableview th,
 .markdown-editor .cm-md-tableview td {
   /* 用 --border 而不是 --border-soft：后者在浅色主题下几乎和白底融在一起，
      表格看起来像没有格子。格子边界是表格最核心的可读性来源，值得加深。 */
   border: 1px solid var(--border);
-  padding: 0.4em 0.75em;
+  /* Typora 的 6px 13px 上下偏紧、左右偏松，中文字形高，改成 em 更好缩放 */
+  padding: 0.42em 0.8em;
   vertical-align: top;
-  line-height: 1.55;
+  line-height: 1.6;
+  /* 单元格会切到 contenteditable，这里给出可编辑的视觉提示 */
+  outline: none;
 }
 .markdown-editor .cm-md-tableview th {
   background: var(--bg-code);
   font-weight: 600;
-  border-bottom: 2px solid var(--border);
+  text-align: left;
   white-space: nowrap;
+}
+/* 表头与首行的分界：Typora 靠表头缺少下边框+整行底色分隔，
+   这里加一道略重的线，深浅主题下都读得出「这是表头」。 */
+.markdown-editor .cm-md-tableview thead tr:last-child th {
+  border-bottom: 2px solid var(--border);
 }
 /* 斑马纹让宽表横向读起来不串行；用半透明叠加而不是写死颜色，
    深色主题下不会变成两块突兀的灰。 */
@@ -548,6 +607,28 @@ body,
 /* 鼠标掠过整行给一点底色：宽表格里能一直看清自己读到哪一行 */
 .markdown-editor .cm-md-tableview tbody tr:hover {
   background: var(--bg-hover);
+}
+
+/* ---- 单元格编辑态 ----
+   只有被点中的那一格露出 Markdown 原文（Typora 行为）。
+   给它一圈高亮边+浅底，让「我现在改的是这一格」一目了然，
+   否则原文和渲染态混在同一张表里会分不清哪格在编辑。 */
+.markdown-editor .cm-md-tableview th.cm-md-cell-editing,
+.markdown-editor .cm-md-tableview td.cm-md-cell-editing {
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 2px var(--accent);
+  /* 编辑时等宽字体：竖线、星号这些标记在比例字体下会挤在一起 */
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.96em;
+  white-space: pre-wrap;
+  word-break: break-word;
+  /* 表头的 nowrap 不能让编辑态继承，否则长内容会把列撑爆 */
+  white-space: pre-wrap;
+  cursor: text;
+}
+/* 单元格里放不下的长内容换行而不是撑破表格 */
+.markdown-editor .cm-md-tableview td {
+  word-break: break-word;
 }
 /* 单元格里的行内代码：内边距收小，免得把行撑高 */
 .markdown-editor .cm-md-tableview td code,
@@ -618,52 +699,47 @@ body,
 }
 
 /* ------------------------------------------------------------
-   各主题的正文排版差异
-   颜色已经全由变量接管，但 Typora 各主题的「气质」不只靠颜色：
-   github 标题带下边框、newsprint 是衬线首行缩进感的暖纸、
-   whitey 正文两端对齐两侧留白宽、pixyll 表格上下粗线。
-   这里只放这些结构性差异，避免每个主题都复制一遍颜色规则。
+   各主题的结构性差异
+   颜色已全由变量接管；这里只保留「变量表达不了」的东西 ——
+   标题下边框、whitey 的两端对齐、whitey 的 h2 居中下划线。
+   这些值同样来自 Typora 原版 CSS（见 typora-metrics.css 的 --ty-*-border）。
    ------------------------------------------------------------ */
 
-/* github：h1/h2 下边框（与原版 github.css 一致） */
+/* 标题下边框：github 的 h1/h2、whitey/newsprint 的 h1。
+   原版是 border-bottom，但 CodeMirror 每行是独立块，直接给 border 会把
+   整行宽都画上（正文列宽），观感比 Typora 的「内容宽下划线」更粗。 */
 [data-theme="github"] .markdown-editor .cm-md-h1,
 [data-theme="github"] .markdown-editor .cm-md-h2 {
-  border-bottom: 1px solid var(--border-soft);
+  border-bottom: var(--ty-h1-border, 1px solid var(--border-soft));
+  padding-bottom: 0.3em;
+}
+[data-theme="newsprint"] .markdown-editor .cm-md-h1 {
+  border-bottom: var(--ty-h1-border, 1px solid var(--border));
+  padding-bottom: 0.35em;
+}
+[data-theme="whitey"] .markdown-editor .cm-md-h1 {
+  border-bottom: var(--ty-h1-border, 1px solid var(--text-dim));
   padding-bottom: 0.3em;
 }
 
-/* github：引用左边线更粗、文字转灰 */
-[data-theme="github"] .markdown-editor .cm-md-quote {
-  border-left-width: 4px;
-  border-left-color: var(--border-soft);
-}
+/* github 引用左边线 4px（原版值），已由 --ty-quote-border 表达，这里不再重复 */
 
 /* night：标题字重更轻（原主题用 normal 字重的大字） */
 [data-theme="night"] .markdown-editor .cm-md-heading {
-  font-weight: 500;
   letter-spacing: 0.01em;
 }
-[data-theme="night"] .markdown-editor .cm-md-h1 {
-  font-weight: 400;
-}
 
-/* nocturne：标题用衬线、引用用主色边线 */
+/* nocturne：引用用主色边线（自定义主题，Typora 无对应，保留手工值） */
 [data-theme="nocturne"] .markdown-editor .cm-md-quote,
 [data-theme="nocturne-bright"] .markdown-editor .cm-md-quote {
   border-left-color: var(--accent);
   border-left-width: 3px;
 }
 
-/* newsprint：暖纸感 —— 正文衬线、标题下细线、引用斜体 */
-[data-theme="newsprint"] .markdown-editor .cm-md-h1,
-[data-theme="newsprint"] .markdown-editor .cm-md-h2 {
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 0.35em;
-}
+/* newsprint：引用斜体（--ty-quote-style 已是 italic，这里只处理无左边线） */
 [data-theme="newsprint"] .markdown-editor .cm-md-quote {
   border-left: none;
   padding-left: 0 !important;
-  font-style: italic;
 }
 
 /* pixyll：表格上下粗线、无竖线（原主题风格） */
@@ -676,11 +752,7 @@ body,
   border-bottom: 1px solid var(--text);
 }
 
-/* whitey：标题下细线、正文两端对齐时最后一行靠左 */
-[data-theme="whitey"] .markdown-editor .cm-md-h1 {
-  border-bottom: 1px solid var(--text-dim);
-  padding-bottom: 0.3em;
-}
+/* whitey：正文两端对齐（原版 body{text-align:justify}） */
 [data-theme="whitey"] .markdown-editor .cm-content {
   text-align: justify;
   text-justify: inter-ideograph;

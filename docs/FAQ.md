@@ -20,11 +20,23 @@ Windows 安全中心 → 病毒和威胁防护 → 勒索软件防护 → 管理
 **3. 网盘同步目录的文件锁**
 OneDrive / 坚果云正在同步某个文件时，写入可能被临时拒绝。等同步完成再试。
 
-**4. 程序本身的完整性级别**
+**4. 程序本身的完整性级别（本仓库的便携版就会中招）**
 如果应用是从**低完整性**的父进程启动的（某些沙箱、容器、受限终端），
 它会被禁止写入普通（中完整性）目录，报错就是 `os error 5 拒绝访问`。
-判断方法：把 exe 复制到 `%TEMP%` 下运行，如果正常可写，就是这个问题。
-正常双击启动不受影响。
+
+本仓库的 `便携版/` 目录被开发环境打上了 `Low Mandatory Level` 标签，
+从这个目录双击启动的程序会被继承为低完整性，于是**写任何普通目录都报 os error 5**。
+判断方法：
+
+```powershell
+icacls .\笔记软件.exe | Select-String "Mandatory"
+```
+
+输出 `Low Mandatory Level` 就是中招了，`Medium Mandatory Level` 或没有这行才正常。
+
+**解法**：把整个文件夹复制到普通位置（如 `D:\笔记软件\`）再运行 —— 复制出来的文件不带这个标签。
+不要试图对 `便携版/` 原地改标签：那里有一条 `Everyone:(DENY)(DC)` 的继承规则，会反过来挡住 `icacls /setintegritylevel`。
+从 ZIP 解压出来的文件同样没有这个标签。
 
 > 修好之后点提示条上的 **「我已授权，重试」**，不用重启应用。
 > 早期版本只读状态会写进 `meta.json` 并一直沿用，现在可以就地刷新。
@@ -104,3 +116,53 @@ OneDrive / 坚果云正在同步某个文件时，写入可能被临时拒绝。
 - **索引/历史**：`<库目录>/.note-app/`（或回退位置）
 
 备份只需要拷 `.md` 和 `attachments/`。想连历史一起备份，把 `.note-app/` 也拷上。
+
+### 界面报「写入笔记失败：拒绝访问 (os error 5)」，但文件明明能手动改
+
+**症状**：应用里打字后报 `写入笔记 D:\\xxx\\note.md 失败: 拒绝访问。 (os error 5)`，
+同时在「设置」里能看到这个库被标成只读；但用记事本、VSCode、PowerShell 改同一个文件都正常。
+
+**这不是应用 bug，是 Windows 的完整性级别（Integrity Level）拦住了。**
+Windows 有一条 Mandatory Integrity Control 强制策略叫 **No-Write-Up**：
+低完整性进程不能写入中/高完整性对象，即使 ACL 上给了「完全控制」也一样。
+报错是 `ERROR_ACCESS_DENIED (5)`，看起来和权限不足一模一样，所以很容易误判。
+
+**怎么确认**：
+
+1. 查进程完整性级别（Low 是 `S-1-16-4096`，Medium 是 `S-1-16-8192`）：
+   ```powershell
+   # 用 Sysinternals Process Explorer：进程属性 → Security 标签 → Integrity Level
+   # 或者 Get-Process 拿到 PID 后用 P/Invoke 读 TokenIntegrityLevel
+   ```
+2. 查**可执行文件**本身的标签 —— 这是最常见的坑：
+   ```cmd
+   icacls "D:\你的目录\笔记软件.exe"
+   ```
+   如果输出里有 `Mandatory Label\Low Mandatory Level`，则**这个 exe 每次启动都会是低完整性**，
+   因为 Windows 创建进程时会按可执行文件上的标签赋予令牌。
+
+**根治**：标签会从父目录继承（`(OI)(CI)`），所以光改 exe 甚至会被拒绝（低完整性进程不能抬升自己）。
+正确做法是把 exe 移到一个没有低标签的目录再跑：
+
+```cmd
+:: 1. 看哪个目录带了低标签
+icacls "D:\你的目录" | findstr /i "Mandatory"
+:: 2. 换一个干净的目录（新建的目录默认 Medium）
+mkdir D:\\笔记软件-新
+copy "D:\旧目录\笔记软件.exe" D:\\笔记软件-新\\
+:: 3. 验证新位置的 exe 没有 Low 标签（无输出即正常）
+icacls "D:\笔记软件-新\笔记软件.exe" | findstr /i "Mandatory"
+```
+
+**注意**：不要试图用 `icacls /setintegritylevel Medium` 去改带低标签的目录 —— 低完整性进程没有
+`WRITE_OWNER`，会直接 `Access is denied`。移出继承链是唯一稳妥的解法。
+
+**其他会让库变只读、但表现相同的真实原因**：
+
+- 杀毒软件的「受控文件夹访问」（Windows Defender 是 `启用受控文件夹访问`）
+- 库放在 OneDrive / 坚果云等同步目录里，且设置了「仅在线可用」
+- 企业策略把该目录的 `Authenticated Users` 收紧到只读
+- 网络盘断开或凭据过期
+
+应用到这些情况会显示具体原因（`read_only_reason` 字段），并在「设置 → 库」里提供「重新检测」按钮，
+修好外部条件后点一下即可，不必重启。
