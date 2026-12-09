@@ -63,7 +63,7 @@ pnpm dev            # 前端热更新
 pnpm tauri dev      # 桌面窗口 + 热更新
 ```
 
-移动端（Android）见 [docs/BUILD-ANDROID.md](docs/BUILD-ANDROID.md)。
+移动端（Android）见 [docs/BUILD.md](docs/BUILD.md) 第 4 节。
 
 ---
 
