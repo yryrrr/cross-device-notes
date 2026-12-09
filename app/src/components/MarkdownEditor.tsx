@@ -7,6 +7,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages } from "@codemirror/language-data";
 import { createMarkdownDecorations, refreshMarkdownDecorations } from "./markdownDecorations";
 import { tableBlockAt } from "./tableCommands";
+import { TABLE_CONTEXT_POS } from "./tableWidget";
 import { editorAppearance } from "./editorTheme";
 import { markdownFormatKeymap, markdownSmartKeymap } from "./markdownInputRules";
 import { codeFenceAutoClose } from "./codeFenceRules";
@@ -316,7 +317,13 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
           const handler = onContextMenuRef.current;
           if (!handler) return false;
           event.preventDefault();
+          // 表格 widget 转发过来的事件带着「点的是哪一格」的文档位置。
+          // 优先用它：`posAtCoords` 落在表格这种整块饰件上只能返回饰件起点
+          // （表头行），拿它当光标会让「删除本行 / 上移本行」全都作用在表头上，
+          // 表现就是菜单项点了没反应。
+          const hinted = (event as unknown as Record<string, number | undefined>)[TABLE_CONTEXT_POS];
           const at =
+            (typeof hinted === "number" ? hinted : undefined) ??
             view.posAtCoords({ x: event.clientX, y: event.clientY }) ??
             view.state.selection.main.from;
           view.dispatch({ selection: { anchor: at } });

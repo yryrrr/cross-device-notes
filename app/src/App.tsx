@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import MarkdownEditor, { type MarkdownEditorHandle } from "./components/MarkdownEditor";
 import HistoryPanel, { type SnapshotMeta } from "./components/HistoryPanel";
 import CaptureOverlay from "./components/CaptureOverlay";
+import SavePrompt, { type SaveChoice } from "./components/SavePrompt";
 import SidePanel, { type PanelTab, type AttachmentInfo } from "./components/SidePanel";
 import { FormatToolbar } from "./components/FormatToolbar";
 import { FormatContextMenu, type ContextMenuState } from "./components/FormatContextMenu";
@@ -281,9 +282,21 @@ function App() {
   const [historyUnlockBusy, setHistoryUnlockBusy] = useState(false);
 
   const pendingSave = useRef<string | null>(null);
-  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const currentPathRef = useRef<string | null>(null);
   currentPathRef.current = currentPath;
+  /**
+   * 磁盘上那一版的内容。
+   *
+   * 两个用途：一是「不保存」时把编辑器和 `content` 退回它，
+   * 二是 `pendingSave` 判空之后仍需要知道当前基线是什么。
+   */
+  const lastSavedText = useRef<string>("");
+  /** 未保存确认框当前请求 */
+  const [savePrompt, setSavePrompt] = useState<{
+    name: string;
+    reason: string;
+    resolve: (c: SaveChoice) => void;
+  } | null>(null);
   // M4：编辑器命令式句柄（插入附件 Markdown 到光标处）
   const editorRef = useRef<MarkdownEditorHandle>(null);
   // 启动时「自动打开上次那篇」要调用 openNote，而 openNote 定义在下面
@@ -507,6 +520,7 @@ function App() {
       setSaveState("saving");
       await invoke("write_note", { path, content: text });
       pendingSave.current = null;
+      lastSavedText.current = text;
       setSaveState("saved");
       return true;
     } catch (e) {
@@ -516,16 +530,69 @@ function App() {
     }
   }, []);
 
+  /**
+   * 弹三选一确认框，等用户点完。
+   *
+   * 用 Promise 而不是状态机：调用方（切笔记、关窗）本来就是 `await` 流程，
+   * 拿到结果直接往下走最直观；用一串 `if (pendingAction === ...)` 反而要
+   * 把「点完之后做什么」拆到别处，容易漏分支。
+   */
+  const askSave = useCallback(
+    (reason: string): Promise<SaveChoice> =>
+      new Promise((resolve) => {
+        setSavePrompt({
+          name: currentPathRef.current?.split(/[\\/]/).pop()?.replace(/\.md$/i, "") ?? "当前笔记",
+          reason,
+          resolve,
+        });
+      }),
+    []
+  );
+
+  const onSaveChoice = useCallback(
+    async (choice: SaveChoice) => {
+      const resolve = savePrompt?.resolve;
+      setSavePrompt(null);
+      resolve?.(choice);
+    },
+    [savePrompt]
+  );
+
+  /**
+   * 在有未保存修改时决定「继续 / 放弃」。
+   *
+   * 返回 true 表示可以继续（已保存 或 用户选择不保存），false 表示用户取消。
+   * 所有「会离开当前笔记」的动作都要先过这一关：切笔记、关窗口、恢复历史版本。
+   */
+  const guardUnsaved = useCallback(
+    async (reason: string): Promise<boolean> => {
+      if (pendingSave.current === null) return true;
+      const choice = await askSave(reason);
+      if (choice === "cancel") return false;
+      if (choice === "discard") {
+        // 丢弃：把待保存内容清掉，否则下次切笔记又会被判定为脏
+        pendingSave.current = null;
+        const text = lastSavedText.current;
+        setContent(text);
+        setSaveState("saved");
+        // 内容回到磁盘上的版本，编辑器也要重建，不然屏幕上还留着被丢弃的修改
+        setEditorEpoch((n) => n + 1);
+        return true;
+      }
+      return doSaveNow();
+    },
+    [askSave, doSaveNow]
+  );
+
   const openNote = useCallback(
     async (path: string) => {
       try {
-        // 保存当前未保存的修改再切换
-        if (pendingSave.current !== null) {
-          await doSaveNow();
-        }
+        // 有未保存修改先问一下；用户取消就留在原地
+        if (!(await guardUnsaved("切换笔记"))) return;
         const text = await invoke<string>("read_note", { path });
         setCurrentPath(path);
         setContent(text);
+        lastSavedText.current = text;
         // 换篇笔记时旧光标偏移没有意义，重置以免大纲高亮错行
         setCursorOffset(0);
         // 移动端点了笔记就把抽屉收起来，把屏幕让给正文
@@ -543,7 +610,7 @@ function App() {
         setError(String(e));
       }
     },
-    [doSaveNow]
+    [guardUnsaved]
   );
 
   // 让启动 effect 能调到 openNote（见 openNoteRef 的说明）。
@@ -551,7 +618,7 @@ function App() {
     openNoteRef.current = openNote;
   }, [openNote]);
 
-  // 编辑器变化：标记 dirty 并安排防抖保存
+  // 编辑器变化：只标记 dirty，不自动写盘（M13：改为手动保存）
   const handleChange = useCallback(
     (doc: string) => {
       pendingSave.current = doc;
@@ -560,21 +627,22 @@ function App() {
       // 所以这里回写不会把用户正在输入的内容冲掉。
       setContent(doc);
       setSaveState("dirty");
-      if (saveTimer.current) clearTimeout(saveTimer.current);
-      saveTimer.current = setTimeout(() => {
-        doSaveNow().then(() => {
-          // 保存后刷新列表（更新修改时间/标题）
-          if (currentPathRef.current) refreshNotes();
-        });
-      }, 800);
     },
-    [doSaveNow, refreshNotes]
+    []
   );
 
   const saveNow = useCallback(async () => {
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    await doSaveNow();
-    await refreshNotes();
+    // 没有改动时也允许按 Ctrl+S：给用户一个「确认已存好」的确定性反馈，
+    // 而不是让快捷键看起来失灵了。
+    if (pendingSave.current === null) {
+      setSaveState("saved");
+      return;
+    }
+    const ok = await doSaveNow();
+    if (ok) {
+      // 保存后刷新列表（更新修改时间/标题）
+      await refreshNotes();
+    }
   }, [doSaveNow, refreshNotes]);
 
   // Ctrl/Cmd+S 手动保存
@@ -707,10 +775,19 @@ function App() {
       invoke<SnapshotMeta>("mark_milestone", { path, snapshotId, label }),
     []
   );
+  // M14：手动拍快照（label 可空）。后端返回 null 表示内容未变、未重复创建。
+  const historySnap = useCallback(
+    (path: string, label?: string) =>
+      invoke<SnapshotMeta | null>("take_snapshot", { path, label: label || null }),
+    []
+  );
   // 恢复成功后：更新内容并强制重建编辑器
   const onRestored = useCallback((restored: string) => {
     pendingSave.current = null;
     setContent(restored);
+    // 恢复出来的内容已经落盘（后端 restore_history 会写文件），
+    // 因此它就是新的「已保存基线」，否则下一次关窗会被误判为脏。
+    lastSavedText.current = restored;
     setSaveState("saved");
     setEditorEpoch((n) => n + 1);
   }, []);
@@ -990,7 +1067,8 @@ function App() {
   // 编辑器内点击 `[[wiki-link]]`：解析目标并跳转
   const onWikiLink = useCallback(
     async (target: string) => {
-      if (pendingSave.current !== null) await doSaveNow();
+      // 不用在这里单独保存：openNote 内部的 guardUnsaved 会统一处理
+      // （否则用户选「取消」后，这里已经先替他保存过一次，等于绕过了询问）
       try {
         const path = await resolveWikiLink(target);
         if (path) {
@@ -1002,7 +1080,7 @@ function App() {
         setError(String(e));
       }
     },
-    [doSaveNow, resolveWikiLink, openNote]
+    [resolveWikiLink, openNote]
   );
 
   // 监听后端全局快捷键事件 Ctrl/Cmd+Shift+Space
@@ -1103,6 +1181,55 @@ function App() {
     sidebarOpen,
     searchHits,
   ]);
+
+  /**
+   * 关闭窗口拦截（M13：手动保存后必须问一句）。
+   *
+   * 为什么放在前端而不是 Rust 的 `on_window_event`：
+   * 脏状态只存在于前端（`pendingSave` 里是编辑器的最新文本），
+   * 后端不知道用户改没改。若让后端拦截再反过来问前端，
+   * 就得把一次点击拆成「后端拦截 → 发事件 → 前端弹窗 → 回传结果 → 后端关闭」，
+   * 中间任何一步丢事件都会让窗口关不掉或以错误状态关掉。
+   * 前端 `onCloseRequested` 天然是同步等待 handler 跑完再决定关不关。
+   *
+   * 真正 preventDefault 之后必须自己调 `close()`，且那次调用会**再次**触发
+   * 本 handler —— 所以用 `closing` 标记放行第二次，否则会死循环。
+   */
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    let closing = false;
+
+    void (async () => {
+      try {
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const win = getCurrentWindow();
+        const off = await win.onCloseRequested(async (event) => {
+          if (closing) return; // 已经决定要关了，放行
+          if (pendingSave.current === null) return; // 没有未保存内容，直接关
+          event.preventDefault();
+          const choice = await askSave("关闭窗口");
+          if (choice === "cancel") return;
+          if (choice === "save") {
+            if (!(await doSaveNow())) return; // 保存失败就别关，内容还在内存里
+          } else {
+            pendingSave.current = null;
+          }
+          closing = true;
+          await win.close();
+        });
+        if (disposed) off();
+        else unlisten = off;
+      } catch {
+        // 非 Tauri 环境（纯浏览器调试）没有窗口 API，忽略即可
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [askSave, doSaveNow]);
 
   // 下面三个 useMemo 必须放在「未打开库」的提前 return 之前：
   // hooks 的调用顺序在同一个组件实例的每次渲染里必须完全一致，
@@ -1245,11 +1372,8 @@ function App() {
           {vault.root.split(/[\\\\/]/).filter(Boolean).pop()}
         </span>
         <div className="header-actions">
-          {saveState !== "saved" && (
-            <span className="save-indicator">
-              {saveState === "dirty" ? "未保存" : "保存中…"}
-            </span>
-          )}
+          {/* 保存状态不再在这里提示：编辑区工具栏已有保存按钮（脏时变主色），
+              底部状态栏也有文字。三处同时说同一件事，顶栏还因此被挤爆过。 */}
           {/* 桌面端九宫格横排；手机上（见下）只留「捕捉」，其余收进 ⋯ 菜单，
               否则 390px 宽会折成两行被裁掉。 */}
           {isMobile ? (
@@ -1487,6 +1611,19 @@ function App() {
                   {currentPath}
                 </span>
                 <div className="toolbar-actions">
+                  {/* M13：保存改为手动，必须给一个看得见的入口。
+                      Ctrl+S 仍然有效，但不能只靠快捷键——用户不会去猜。 */}
+                  {/* 常驻而不是「脏了才出现」：按钮消失会让右边一排按钮整体左移，
+                      用户点完保存紧接着要点「插入附件」就会点错位置。
+                      宽度用 CSS 固定住，三种文案（保存/保存中…/已保存）都不改变布局。 */}
+                  <button
+                    className={`save-btn${saveState === "dirty" ? " primary-btn" : " ghost-btn"}`}
+                    onClick={saveNow}
+                    disabled={busy || saveState === "saving"}
+                    title="保存（Ctrl/Cmd+S）"
+                  >
+                    {saveState === "saving" ? "保存中…" : saveState === "dirty" ? "保存" : "已保存"}
+                  </button>
                   <button
                     className="ghost-btn"
                     onClick={insertAttachmentFromDialog}
@@ -1749,6 +1886,7 @@ function App() {
           onRead={historyRead}
           onRestore={historyRestore}
           onMark={historyMark}
+          onSnap={historySnap}
           onRestored={onRestored}
           onClose={() => setShowHistory(false)}
         />
@@ -1762,6 +1900,13 @@ function App() {
           setCaptureOpen(false);
           setCaptureSeed("");
         }}
+      />
+
+      <SavePrompt
+        open={savePrompt !== null}
+        name={savePrompt?.name ?? ""}
+        reason={savePrompt?.reason ?? ""}
+        onChoose={onSaveChoice}
       />
 
       <FormatContextMenu

@@ -427,6 +427,35 @@ class CodeFenceWidget extends WidgetType {
     });
     bar.appendChild(fold);
 
+    // 删除整个代码块（Typora 的 Delete Code Block）。
+    // 没有这个按钮时，想删块得先把光标挪进块里（块就退回源码态）、再全选删掉，
+    // 而块一动就退回源码态这件事本身是用户看不见的，所以很多人找不到入口。
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "cm-md-codebtn cm-md-codebtn-danger";
+    del.textContent = "删除";
+    del.title = "删除整个代码块";
+    del.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    del.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const doc = view.state.doc;
+      // 连同围栏行一起删；结束时把后面那行首的换行也吃掉，避免留下空行
+      let from = this.fenceFrom;
+      let to = this.fenceTo;
+      if (to < doc.length) to += 1;
+      else if (from > 0) from -= 1;
+      view.dispatch({
+        changes: { from, to, insert: "" },
+        selection: EditorSelection.cursor(Math.min(from, doc.length)),
+      });
+      view.focus();
+    });
+    bar.appendChild(del);
+
     // 点顶栏空白处 = 把光标放进代码正文第一行。
     // 默认行为会把光标塞进围栏行，那一行一露出原文，整块就往下窜 27px，
     // 看起来像「点了一下画面抖了、光标还没进去」。语言名/复制/折叠三个按钮

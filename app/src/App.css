@@ -39,6 +39,10 @@ body,
 .app-title {
   font-weight: 600;
   font-size: 14px;
+  /* 顶栏是 flex 且不换行：不加这两条，按钮变多时浏览器会先挤压文字，
+     把标题折成两行、把库名截成「工…」。宁可让右侧按钮溢出，也不动标题。 */
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .vault-root {
@@ -52,6 +56,8 @@ body,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .header-actions {
@@ -59,11 +65,8 @@ body,
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.save-indicator {
-  font-size: 12px;
-  color: var(--warn);
+  /* 按钮不让压缩：挤压只会让按钮文字变成「工…」，不如让库名标签先让位 */
+  flex: 0 0 auto;
 }
 
 .theme-select {
@@ -649,6 +652,60 @@ body,
   content: "\200b";
 }
 
+/* ---- 悬浮插入条（M13 P2）----
+   两条绝对定位的窄条贴在表格上边缘和左边缘，默认完全透明且
+   `pointer-events: none`，所以既不占布局、也不挡正文里的鼠标操作；
+   鼠标进入表格时才淡入并接受点击。
+
+   为什么不用 opacity 而是 visibility：透明但仍可点击的按钮会变成
+   「看不见的地雷」，鼠标掠过表头时意外插进一列却毫无预兆。 */
+.markdown-editor .cm-md-tableview {
+  position: relative;
+}
+.markdown-editor .cm-md-tbl-colbar,
+.markdown-editor .cm-md-tbl-rowbar {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.markdown-editor .cm-md-tableview:hover .cm-md-tbl-colbar,
+.markdown-editor .cm-md-tableview:hover .cm-md-tbl-rowbar,
+/* 焦点在表格里时也显示：纯键盘用户看不到 hover */
+.markdown-editor .cm-md-tableview:focus-within .cm-md-tbl-colbar,
+.markdown-editor .cm-md-tableview:focus-within .cm-md-tbl-rowbar {
+  opacity: 1;
+}
+
+.markdown-editor .cm-md-tbl-plus {
+  position: absolute;
+  /* 20px 是 Typora 的插入标记尺寸；再小就点不准，再大会盖住相邻单元格 */
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--accent);
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  color: var(--accent);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  /* 按钮自身居中挂在「边缘」坐标上 */
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 别让按钮抢走表格的 hover，否则鼠标一靠近就闪 */
+  z-index: 2;
+}
+.markdown-editor .cm-md-tbl-plus:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+
 /* 分隔线：把 --- 显示成一条真正的横线 */
 .markdown-editor .cm-md-hr {
   position: relative;
@@ -787,11 +844,20 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   padding: 10px 14px;
   border-bottom: 1px solid var(--border);
   font-weight: 600;
   font-size: 14px;
   flex: 0 0 auto;
+}
+
+/* M14：头部右侧「拍快照 / 关闭」并排 */
+.history-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 400;
 }
 
 .history-body {
@@ -993,6 +1059,64 @@ body,
   gap: 8px;
   flex: 0 0 auto;
 }
+
+/* 保存按钮：三种文案宽度不同（保存 / 保存中… / 已保存），
+   不固定宽度的话每换一次状态右边一排按钮就跳一下位置。 */
+.save-btn {
+  min-width: 72px;
+  justify-content: center;
+}
+
+/* ============================================================
+   未保存确认框（M13 P1）
+   ============================================================ */
+
+.saveprompt-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--overlay);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  /* 比快速捕捉(80)高：捕捉浮层开着时也要能弹出来 */
+  z-index: 90;
+}
+
+.saveprompt-box {
+  width: min(440px, 90vw);
+  background: var(--bg-elevated);
+  border-radius: 10px;
+  box-shadow: 0 16px 48px var(--shadow);
+  padding: 18px 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.saveprompt-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.saveprompt-body {
+  font-size: 12.8px;
+  color: var(--text-dim);
+  line-height: 1.6;
+}
+
+.saveprompt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* 把「取消」推到左边、「不保存 / 保存」留在右边 */
+.saveprompt-spacer {
+  flex: 1 1 auto;
+}
+
 
 /* 数学公式（KaTeX） */
 .markdown-editor .cm-md-math {
@@ -1632,8 +1756,11 @@ body,
   position: fixed;
   z-index: 61;
   min-width: 208px;
+  /* 高度上限跟着「菜单从哪儿开始」动态收紧是 JS 的事；这里只兜住极端情况
+     （比如窗口特别矮），保证菜单自身可滚动，不会顶出屏幕外。 */
   max-height: 70vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 4px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -1746,6 +1873,11 @@ body,
 }
 .markdown-editor .cm-md-codebtn:active {
   transform: translateY(1px);
+}
+/* 「删除整块」是破坏性操作：与旁边的复制/折叠拉开区分，悬停时用危险色 */
+.markdown-editor .cm-md-codebtn-danger:hover {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
 }
 
 /* 图表（```mermaid）：整块换成渲染后的 SVG。

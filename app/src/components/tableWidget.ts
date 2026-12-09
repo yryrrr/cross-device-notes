@@ -21,6 +21,10 @@
  */
 import { EditorSelection, type Text } from "@codemirror/state";
 import { WidgetType, type EditorView } from "@codemirror/view";
+// 带 `.ts` 后缀：这个模块要被 `node --experimental-strip-types` 直接跑
+// （scripts/table-widget.test.mts），Node 的 ESM 解析不认无后缀的相对导入。
+// tsconfig 已开 allowImportingTsExtensions，Vite 也照常解析，不影响打包。
+import { tableAddColumn, tableAddRow } from "./tableCommands.ts";
 
 /** 单元格在文档里的位置，以及它的原始 Markdown 文本。 */
 export interface CellRange {
@@ -95,6 +99,17 @@ interface LiveRows {
 }
 
 const LIVE = "__noteTableRows";
+/** 挂在 wrap 上的「重算插入条位置」函数；`updateDOM` 复用时靠它刷新 */
+const GUTTER = "__noteTableGutter";
+
+/**
+ * 转发右键事件时，把「命中的格子在文档里的位置」挂在事件对象上。
+ *
+ * `MouseEvent` 没有这条信息，也不能改它的只读字段，所以借一个自己的
+ * 属性名传递；接收方（`MarkdownEditor` 的 contextmenu 处理器）读同一个常量。
+ * 用 Symbol 会让 `dispatchEvent` 之外的取值路径更绕，字符串键够用且可调试。
+ */
+export const TABLE_CONTEXT_POS = "__noteTableContextPos";
 
 export class TableWidget extends WidgetType {
   // 不写参数属性：Node 的 strip-only 模式（测试脚本用它直接跑 .ts）不支持
@@ -120,6 +135,7 @@ export class TableWidget extends WidgetType {
     wrap.className = "cm-md-tableview";
     (wrap as unknown as Record<string, LiveRows>)[LIVE] = { rows: this.opts.rows };
     wrap.appendChild(this.buildTable(view, wrap));
+    this.attachGutters(view, wrap);
 
     // 右键菜单要能作用到表格上。
     // `ignoreEvent()` 返回 true 之后，CodeMirror 的 `eventBelongsToEditor` 会判定
@@ -131,14 +147,33 @@ export class TableWidget extends WidgetType {
       e.stopPropagation();
       // 正在编辑的格子先落定，菜单里的「插入行」才会作用在最新的表格上
       wrap.querySelector<HTMLElement>(".cm-md-cell-editing")?.blur();
-      view.contentDOM.dispatchEvent(
-        new MouseEvent("contextmenu", {
-          bubbles: true,
-          cancelable: true,
-          clientX: e.clientX,
-          clientY: e.clientY,
-        }),
-      );
+
+      // 把「点的是哪一格」一并带出去。
+      //
+      // 不能指望接收方自己用 `posAtCoords` 算：表格是整块 replace 饰件，
+      // 坐标落在这块 DOM 上时 `posAtCoords` 只能返回饰件的起点 —— 也就是
+      // 表头行。于是右键任何一格都会被当成「光标在表头」，`tableDeleteRow`
+      // 这类命令按设计拒绝表头，菜单项点了没反应，看起来像坏了。
+      // 这里从命中的 `<td>/<th>` 反查它在文档里的位置，随事件交出去。
+      const cellEl = (e.target as HTMLElement | null)?.closest?.("[data-row][data-col]");
+      let pos: number | null = null;
+      if (cellEl) {
+        const r = Number(cellEl.getAttribute("data-row"));
+        const c = Number(cellEl.getAttribute("data-col"));
+        const live = (wrap as unknown as Record<string, LiveRows>)[LIVE];
+        pos = live?.rows[r]?.cells[c]?.from ?? null;
+      }
+
+      const forwarded = new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      });
+      if (pos !== null) {
+        (forwarded as unknown as Record<string, number>)[TABLE_CONTEXT_POS] = pos;
+      }
+      view.contentDOM.dispatchEvent(forwarded);
     });
 
     return wrap;
@@ -172,6 +207,11 @@ export class TableWidget extends WidgetType {
         this.paint(cell, this.opts.rows[r].cells[c]?.raw ?? "");
       });
     });
+
+    // 插入条是按像素位置贴上去的：改了单元格内容，列宽和行高都会变，
+    // 不重算就会有一排 `+` 浮在错误的位置上。这里同步刷新一次。
+    const refresh = (dom as unknown as Record<string, unknown>)[GUTTER];
+    if (typeof refresh === "function") (refresh as () => void)();
     return true;
   }
 
@@ -339,6 +379,118 @@ export class TableWidget extends WidgetType {
   ignoreEvent(): boolean {
     // 单元格的点击/输入由 widget 自己处理，不让编辑器抢去定位光标
     return true;
+  }
+
+  /**
+   * 表格的悬浮插入条：行/列增删的可见入口。
+   *
+   * 为什么是「悬浮」而不是常驻工具条：
+   * 常驻工具条会占掉一行高度，让鼠标进出表格时块高度变化，整篇内容的点击
+   * 坐标随之漂移——那正是 §28.4 花力气消除的问题。悬浮层 `position: absolute`
+   * 且默认透明，完全不参与布局，高度恒定。
+   *
+   * 为什么定位要等一帧：`toDOM()` 返回时节点还没进 DOM，此时
+   * `getBoundingClientRect()` 全是 0，按它算出来的偏移会把按钮堆在左上角。
+   * CodeMirror 在 `toDOM()` 返回后同步插入节点，所以 rAF 里测量是安全的。
+   */
+  private attachGutters(view: EditorView, wrap: HTMLElement): void {
+    const table = wrap.querySelector("table");
+    if (!table) return;
+
+    const colBar = document.createElement("div");
+    colBar.className = "cm-md-tbl-colbar";
+    const rowBar = document.createElement("div");
+    rowBar.className = "cm-md-tbl-rowbar";
+    wrap.appendChild(colBar);
+    wrap.appendChild(rowBar);
+
+    const place = () => {
+      // 节点可能已被回收（滚动出视口），别往孤儿节点上画
+      if (!wrap.isConnected) return;
+      const base = wrap.getBoundingClientRect();
+
+      // ---- 列：每个表头格右边缘加一列 ----
+      colBar.textContent = "";
+      const headCells = Array.from(
+        (wrap.querySelector("thead tr:last-child") as HTMLTableRowElement | null)?.children ?? []
+      );
+      headCells.forEach((cell, colIndex) => {
+        const r = (cell as HTMLElement).getBoundingClientRect();
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cm-md-tbl-plus";
+        btn.textContent = "+";
+        btn.title = `在第 ${colIndex + 1} 列右侧插入一列`;
+        btn.dataset.col = String(colIndex);
+        btn.style.left = `${r.right - base.left}px`;
+        btn.style.top = `${r.top - base.top + r.height / 2}px`;
+        colBar.appendChild(btn);
+      });
+
+      // ---- 行：每个数据行左边缘下侧加一行 ----
+      rowBar.textContent = "";
+      const bodyRows = Array.from(wrap.querySelectorAll("tbody tr"));
+      // 表头行数从 DOM 数，不用 `this.opts.headerRows`：后者在 updateDOM 复用
+      // 之后仍是旧实例的闭包值。DOM 是当下真实的那个。
+      const headerRows = wrap.querySelectorAll("thead tr").length;
+      bodyRows.forEach((tr, i) => {
+        const r = (tr as HTMLElement).getBoundingClientRect();
+        // 数据行下标 + 表头行数 = 文档里的行序号
+        const rowIndex = i + headerRows;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cm-md-tbl-plus";
+        btn.textContent = "+";
+        btn.title = `在第 ${rowIndex + 1} 行下方插入一行`;
+        btn.dataset.row = String(rowIndex);
+        btn.style.left = `${r.left - base.left}px`;
+        btn.style.top = `${r.bottom - base.top}px`;
+        rowBar.appendChild(btn);
+      });
+    };
+
+    requestAnimationFrame(place);
+    // 记到 wrap 上，`updateDOM` 复用这个 DOM 时可以再调一次重新贴合
+    (wrap as unknown as Record<string, unknown>)[GUTTER] = place;
+
+    // 所有 `+` 共用一条事件。点击会让正在编辑的格子 blur，
+    // 但 blur 的提交是异步的，所以先手动落定，保证命令读到的是最新表格。
+    wrap.addEventListener("mousedown", (e) => {
+      const plus = (e.target as HTMLElement).closest<HTMLElement>(".cm-md-tbl-plus");
+      if (!plus) return;
+      // 不拦 mousedown，点击会先把光标塞进表格，随后 widget 被重建、按钮消失
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
+    wrap.addEventListener("click", (e) => {
+      const plus = (e.target as HTMLElement).closest<HTMLElement>(".cm-md-tbl-plus");
+      if (!plus) return;
+      e.preventDefault();
+      e.stopPropagation();
+      commitActiveCell(view);
+
+      const rowAttr = plus.dataset.row;
+      const colAttr = plus.dataset.col;
+      // 命令按「光标所在行列」决定动哪一行/列，所以先把选区挪过去。
+      // 用单元格在文档里的真实偏移，而不是自己数竖线：转义竖线 `\|` 会让计数错位。
+      //
+      // 读 LIVE 而不是 `this.opts`：`updateDOM` 复用 DOM 时，本处理器是创建它的
+      // 那个旧实例的闭包，`this.opts` 停留在上一次的表格内容，用它定位会算到错的行。
+      const live = (wrap as unknown as Record<string, LiveRows>)[LIVE];
+      const rows = live?.rows ?? this.opts.rows;
+      // 表头行数同理按 DOM 数，别用可能过期的 `this.opts.headerRows`
+      const headCount = wrap.querySelectorAll("thead tr").length;
+      const target =
+        colAttr !== undefined
+          ? rows[headCount - 1]?.cells[Number(colAttr)] ?? rows[rows.length - 1]?.cells[Number(colAttr)]
+          : rows[Number(rowAttr) + 1]?.cells[0] ?? rows[rows.length - 1]?.cells[0];
+      if (!target) return;
+      const pos = Math.min(target.from, view.state.doc.length);
+      view.dispatch({ selection: EditorSelection.cursor(pos) });
+      if (colAttr !== undefined) tableAddColumn("right")(view);
+      else tableAddRow("below")(view);
+    });
   }
 }
 

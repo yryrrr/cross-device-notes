@@ -24,6 +24,8 @@ interface HistoryPanelProps {
   onRestore: (path: string, snapshotId: string) => Promise<string>;
   /** 调用后端：标记里程碑 */
   onMark: (path: string, snapshotId: string, label: string) => Promise<SnapshotMeta>;
+  /** 调用后端：手动为当前正文拍一张快照（M14）；内容未变时返回 null */
+  onSnap: (path: string, label?: string) => Promise<SnapshotMeta | null>;
   /** 恢复成功后通知上层（需要刷新编辑器内容） */
   onRestored: (content: string) => void;
   onClose: () => void;
@@ -53,6 +55,7 @@ export default function HistoryPanel({
   onRead,
   onRestore,
   onMark,
+  onSnap,
   onRestored,
   onClose,
 }: HistoryPanelProps) {
@@ -136,14 +139,45 @@ export default function HistoryPanel({
     [path, onMark, reload]
   );
 
+  // M14：手动拍快照。名字可留空（留空就是一条普通时间点）。
+  const doSnap = useCallback(async () => {
+    const label = window.prompt(
+      "为当前内容创建一个快照。\\n可填个名字方便以后认出来（留空则只记时间点）：",
+      ""
+    );
+    if (label === null) return; // 用户取消
+    setBusy(true);
+    try {
+      const meta = await onSnap(path, label);
+      if (meta) {
+        setError("");
+        await reload();
+        // 新快照直接选中预览，用户马上能看到存下来的内容
+        const text = await onRead(path, meta.id);
+        setPreview({ meta, text });
+      } else {
+        setError("内容与上一个快照完全相同，未重复创建。");
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [path, onSnap, onRead, reload]);
+
   return (
     <div className="history-panel-backdrop" onClick={onClose}>
       <div className="history-panel" onClick={(e) => e.stopPropagation()}>
         <div className="history-head">
           <span>版本历史</span>
-          <button className="ghost-btn" onClick={onClose}>
-            关闭
-          </button>
+          <div className="history-head-actions">
+            <button className="primary-btn" onClick={doSnap} disabled={busy}>
+              拍快照
+            </button>
+            <button className="ghost-btn" onClick={onClose}>
+              关闭
+            </button>
+          </div>
         </div>
 
         {error && <p className="error-text">{error}</p>}
@@ -152,7 +186,11 @@ export default function HistoryPanel({
           <ul className="history-list">
             {loading && <li className="empty">加载中…</li>}
             {!loading && snapshots.length === 0 && (
-              <li className="empty">暂无历史版本（编辑内容后会自动生成）</li>
+              <li className="empty">
+                还没有任何快照。
+                <br />
+                点右上角「拍快照」把当前内容存成一个时间点，之后可随时切回来。
+              </li>
             )}
             {snapshots.map((s) => (
               <li

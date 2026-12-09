@@ -154,9 +154,11 @@ export const tableDeleteRow = (view: EditorView): boolean => {
   const block = tableBlockAt(state, state.selection.main.head);
   if (!block) return false;
   const keepUntil = block.dividerIndex >= 0 ? block.dividerIndex : 0;
+  // 光标在表头/分隔行上：那是表结构，不删
   if (block.rowIndex <= keepUntil) return false;
-  // 只剩表头+分隔行时不再删，否则表格结构就没了
-  if (block.lines.length <= keepUntil + 2) return false;
+  // 允许删到只剩表头 + 分隔行 —— 那仍是一张合法的空表（`| a | b |` / `| --- | --- |`），
+  // 用户想清空数据再填是正常需求。早先这里拦了一道「只剩结构行就不删」，
+  // 结果是「只有一个数据行」的表格怎么点都没反应，看起来像按钮坏了。
   const next = block.lines.map((l) => l.text);
   next.splice(block.rowIndex, 1);
   const caret = Math.max(keepUntil + 1, Math.min(block.rowIndex, next.length - 1));
@@ -213,6 +215,110 @@ export const tableAlign =
     });
     return applyTable(view, block, next, block.rowIndex, col);
   };
+
+/**
+ * 把光标所在行上移/下移一行（Typora 的 Move Row Up/Down）。
+ *
+ * 边界：表头行和分隔行是表结构，不参与交换；数据行也不能越过分隔行。
+ * 所以「第一个数据行」上移、「最后一个数据行」下移都是空操作 —— 返回 false
+ * 让上层可以据此提示「已经到头了」，而不是悄悄什么都没做。
+ */
+export const tableMoveRow =
+  (where: "up" | "down") =>
+  (view: EditorView): boolean => {
+    const { state } = view;
+    const block = tableBlockAt(state, state.selection.main.head);
+    if (!block) return false;
+    const firstData = block.dividerIndex >= 0 ? block.dividerIndex + 1 : 1;
+    const from = block.rowIndex;
+    const to = where === "up" ? from - 1 : from + 1;
+    // 两头都不能碰表头/分隔行，也不能出表
+    if (from < firstData || to < firstData || to > block.lines.length - 1) return false;
+    const next = block.lines.map((l) => l.text);
+    // 交换两行文本，光标跟着走到新位置 —— 否则连按两次会把同一行来回挪
+    [next[from], next[to]] = [next[to], next[from]];
+    return applyTable(view, block, next, to, 0);
+  };
+
+/**
+ * 把光标所在列左移/右移一列（Typora 的 Move Column Left/Right）。
+ *
+ * 分隔行要跟着一起换，否则对齐标记会留在原来的列上，语义就错了。
+ */
+export const tableMoveColumn =
+  (where: "left" | "right") =>
+  (view: EditorView): boolean => {
+    const { state } = view;
+    const block = tableBlockAt(state, state.selection.main.head);
+    if (!block) return false;
+    const from = columnAt(state, state.selection.main.head, block);
+    const to = where === "left" ? from - 1 : from + 1;
+    if (from < 0 || to < 0 || to > columnCount(block) - 1) return false;
+    const next = block.lines.map((line) => {
+      const cells = splitCells(line.text);
+      [cells[from], cells[to]] = [cells[to], cells[from]];
+      return joinCells(cells);
+    });
+    return applyTable(view, block, next, block.rowIndex, to);
+  };
+
+/**
+ * 删除整张表（连同它占的行一起删掉）。
+ *
+ * 删完把光标放到表格原来的起始位置。表格前后各带一个换行一起吃掉：
+ * 只吃前面那个会留下 `前言\n\n\n后记` 这样的连续空行；只吃后面那个则会把
+ * 前文的空行也吞掉。两头都吃，剩下的正是原来前后文之间那一个分隔空行。
+ */
+export const tableDeleteTable = (view: EditorView): boolean => {
+  const { state } = view;
+  const block = tableBlockAt(state, state.selection.main.head);
+  if (!block) return false;
+  const from = block.from > 0 ? block.from - 1 : block.from;
+  const to = block.to < state.doc.length ? block.to + 1 : block.to;
+  view.dispatch({
+    changes: { from, to, insert: "" },
+    selection: EditorSelection.cursor(Math.min(from, state.doc.length)),
+    annotations: isolateHistory.of("full"),
+  });
+  view.focus();
+  return true;
+};
+
+/** 把整张表按 Markdown 原样复制到剪贴板（Typora 的 Copy Table）。 */
+export const tableCopyMarkdown = (view: EditorView): boolean => {
+  const { state } = view;
+  const block = tableBlockAt(state, state.selection.main.head);
+  if (!block) return false;
+  const text = block.lines.map((l) => l.text).join("\n");
+  void navigator.clipboard?.writeText(text).catch(() => {});
+  return true;
+};
+
+/** 把整张表转成 HTML `<table>` 复制到剪贴板（Typora 的 Copy Table as HTML）。 */
+export const tableCopyHtml = (view: EditorView): boolean => {
+  const { state } = view;
+  const block = tableBlockAt(state, state.selection.main.head);
+  if (!block) return false;
+  const rows = block.lines.map((l) => splitCells(l.text).map((c) => c.trim()));
+  const html = [
+    "<table>",
+    ...rows.map((cells, i) => {
+      if (i === block.dividerIndex) return "";
+      const tag = i === 0 ? "th" : "td";
+      return `  <tr>${cells.map((c) => `<${tag}>${escapeHtml(c)}</${tag}>`).join("")}</tr>`;
+    }),
+    "</table>",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  void navigator.clipboard?.writeText(html).catch(() => {});
+  return true;
+};
+
+/** HTML 文本节点转义；只处理会破坏结构的三个字符。 */
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
 
 /** 终端里 CJK 与全角字符占两格，格式化对齐要按显示宽度算而不是字符数。 */
 function displayWidth(s: string): number {

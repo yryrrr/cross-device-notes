@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef, useState } from "react";
 import type { EditorView } from "@codemirror/view";
 import {
   insertCodeBlock,
@@ -19,9 +20,14 @@ import {
   tableAddColumn,
   tableAddRow,
   tableAlign,
+  tableCopyHtml,
+  tableCopyMarkdown,
   tableDeleteColumn,
   tableDeleteRow,
+  tableDeleteTable,
   tableFormat,
+  tableMoveColumn,
+  tableMoveRow,
 } from "./tableCommands";
 
 /**
@@ -76,13 +82,20 @@ export const TABLE_MENU_ITEMS: MenuItem[] = [
   { group: 4, label: "上方插入行", command: tableAddRow("above") },
   { group: 4, label: "下方插入行", command: tableAddRow("below") },
   { group: 4, label: "删除本行", command: tableDeleteRow },
+  { group: 4, label: "上移本行", command: tableMoveRow("up") },
+  { group: 4, label: "下移本行", command: tableMoveRow("down") },
   { group: 4, label: "左侧插入列", command: tableAddColumn("left") },
   { group: 4, label: "右侧插入列", command: tableAddColumn("right") },
   { group: 4, label: "删除本列", command: tableDeleteColumn },
+  { group: 4, label: "左移本列", command: tableMoveColumn("left") },
+  { group: 4, label: "右移本列", command: tableMoveColumn("right") },
   { group: 4, label: "整表对齐", command: tableFormat },
   { group: 4, label: "本列左对齐", command: tableAlign("left") },
   { group: 4, label: "本列居中", command: tableAlign("center") },
   { group: 4, label: "本列右对齐", command: tableAlign("right") },
+  { group: 4, label: "复制为 Markdown", command: tableCopyMarkdown },
+  { group: 4, label: "复制为 HTML", command: tableCopyHtml },
+  { group: 4, label: "删除整张表", command: tableDeleteTable },
 ];
 
 export interface ContextMenuState {
@@ -111,6 +124,40 @@ export function FormatContextMenu(props: {
   onClose: () => void;
 }) {
   const { state, run, onClose } = props;
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  // 菜单高度随表格菜单项增减而变（非表格 16 项、表格 33 项），开之前算不出来，
+  // 所以先按原点渲染、量完实际高度再夹回视口。不做这一步，靠近窗口底部右键时
+  // 菜单会整个落到底边之外 —— 看得见半截、点不到下半截。
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    if (!state) {
+      setPos(null);
+      return;
+    }
+    const el = menuRef.current;
+    if (!el) {
+      // 首帧 ref 还没挂上：先按原点摆，下一帧量完再修正
+      setPos({ left: state.x, top: state.y });
+      return;
+    }
+    const margin = 8;
+    const rect = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    // 放不下就往上/往左翻，而不是硬贴着指针 —— 菜单永远整体留在视口内
+    const left =
+      state.x + rect.width > vw - margin
+        ? Math.max(margin, state.x - rect.width)
+        : Math.max(margin, state.x);
+    const top =
+      state.y + rect.height > vh - margin
+        ? Math.max(margin, vh - rect.height - margin)
+        : Math.max(margin, state.y);
+    setPos({ left, top });
+    // 依赖 state 对象本身：每次右键都是新对象，位置和 inTable 都可能变
+  }, [state]);
+
   if (!state) return null;
 
   const items = state.inTable ? [...CONTEXT_MENU_ITEMS, ...TABLE_MENU_ITEMS] : CONTEXT_MENU_ITEMS;
@@ -120,8 +167,9 @@ export function FormatContextMenu(props: {
       {/* 透明遮罩：点空白处关闭，同时挡住底下的误点击 */}
       <div className="ctx-menu-backdrop" onMouseDown={onClose} onContextMenu={(e) => e.preventDefault()} />
       <div
+        ref={menuRef}
         className="ctx-menu"
-        style={{ left: state.x, top: state.y }}
+        style={{ left: pos?.left ?? state.x, top: pos?.top ?? state.y }}
         onContextMenu={(e) => e.preventDefault()}
       >
         {items.map((item) => {

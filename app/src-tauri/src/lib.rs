@@ -190,19 +190,18 @@ fn write_note(
 /// 保存一篇笔记的完整链路，供桌面命令与局域网服务共用。
 ///
 /// 抽出来是为了保证「手机浏览器保存」和「桌面编辑器保存」走**完全相同**的
-/// 路径：快照旧版本 → 写 `.md` → 更新索引/FTS/标签/双链 → 累加 CRDT changes。
+/// 路径：写 `.md` → 更新索引/FTS/标签/双链 → 累加 CRDT changes。
 /// 若局域网那条路只写文件，手机改完 PC 端搜索就搜不到，同步也不知道变了。
+///
+/// **快照不再自动做**（M14）：早先每次保存都会对「变更前正文」拍一张，
+/// 结果是用户改十次就多十条难以分辨的记录，历史面板里全是没有意义的
+/// 「自动快照」，想回到某个有意义的状态反而找不到。现在快照只由
+/// `take_snapshot` / `restore_history` 显式触发：用户点「快照」才留档，
+/// 时间点由用户自己定义。代价是「改错了想回退」不再自动兜底——
+/// 这是有意的取舍，用恢复前的自动快照（见 `restore`）和手动快照补上。
 pub(crate) fn write_note_at(root: &str, path: &str, content: &str) -> Result<(), String> {
-    // R5：写之前对「变更前正文」做快照（内容未变则自动去重跳过）
     let mut conn = store::open(root)?;
     let note_id = store::ensure_note(&mut conn, path)?;
-
-    if let Ok(old) = vault::read_note(root, path) {
-        if old != content {
-            // 快照失败不应阻断保存：笔记正文是用户最要紧的数据
-            let _ = history::snapshot(root, &note_id, &old);
-        }
-    }
 
     vault::write_note(root, path, content)?;
 
@@ -262,6 +261,35 @@ fn search_notes(
 }
 
 // ---------- R5 版本历史 ----------
+
+/// 手动为当前正文拍一张快照（M14）。
+///
+/// 这是「快照」按钮的唯一入口：用户点一下，当前正文就成为一个可回退的
+/// 时间点。与之配套，`write_note_at` 已不再自动快照，历史里因此只会有
+/// 用户主动留下的时间点。
+///
+/// `label` 非空时顺手标成命名里程碑（里程碑不会被环形淘汰掉）。
+/// 内容与上一张完全相同则返回 `None`，前端据此提示「内容未变」。
+#[tauri::command]
+fn take_snapshot(
+    state: State<'_, OpenVault>,
+    path: String,
+    label: Option<String>,
+) -> Result<Option<history::SnapshotMeta>, String> {
+    let root = current_root(&state)?;
+    let content = vault::read_note(&root, &path)?;
+    let mut conn = store::open(&root)?;
+    let note_id = store::ensure_note(&mut conn, &path)?;
+
+    let Some(meta) = history::snapshot(&root, &note_id, &content)? else {
+        return Ok(None);
+    };
+
+    match label.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => history::mark_milestone(&root, &note_id, &meta.id, name).map(Some),
+        None => Ok(Some(meta)),
+    }
+}
 
 /// 列出某篇笔记的历史快照（按时间正序）。
 #[tauri::command]
@@ -1047,6 +1075,7 @@ pub fn run() {
             create_note,
             delete_note,
             search_notes,
+            take_snapshot,
             list_history,
             read_history,
             mark_milestone,

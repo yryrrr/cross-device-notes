@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f2328">
+<title>笔记 · 局域网</title>
+<style>
+:root {
+  --bg:#ffffff; --bg-elev:#f6f8fa; --bg-side:#f6f8fa; --text:#1f2328;
+  --muted:#656d76; --border:#d0d7de; --accent:#0969da; --danger:#cf222e; --code:#f6f8fa;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg:#0d1117; --bg-elev:#161b22; --bg-side:#0d1117; --text:#e6edf3; --muted:#9198a1;
+    --border:#30363d; --accent:#4493f8; --danger:#f85149; --code:#161b22;
+  }
+}
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+html,body { margin:0; height:100%; }
+body {
+  background:var(--bg); color:var(--text);
+  font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC",sans-serif;
+  display:flex; flex-direction:column; overflow:hidden;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+header {
+  display:flex; align-items:center; gap:6px; padding:8px 10px;
+  border-bottom:1px solid var(--border); background:var(--bg-elev); flex:0 0 auto;
+}
+header .title { font-weight:600; font-size:14px; white-space:nowrap; }
+header input[type=search] {
+  flex:1; min-width:0; padding:7px 10px; font-size:14px; color:var(--text);
+  background:var(--bg); border:1px solid var(--border); border-radius:6px;
+}
+button {
+  font:inherit; font-size:14px; padding:7px 11px; border-radius:6px; cursor:pointer;
+  background:var(--bg); color:var(--text); border:1px solid var(--border);
+  white-space:nowrap;
+}
+button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button.danger { color:var(--danger); border-color:var(--danger); }
+button:active { opacity:.7; }
+button:disabled { opacity:.45; cursor:default; }
+main { flex:1; display:flex; min-height:0; position:relative; }
+
+/* ---- 侧栏：笔记 / 标签 / 回收站 三个视图 ---- */
+#side {
+  width:38%; max-width:320px; display:flex; flex-direction:column;
+  border-right:1px solid var(--border); background:var(--bg-side); flex:0 0 auto; min-height:0;
+}
+#tabs { display:flex; flex:0 0 auto; border-bottom:1px solid var(--border); }
+#tabs button {
+  flex:1; border:none; border-radius:0; background:transparent; font-size:13px;
+  padding:9px 4px; border-bottom:2px solid transparent; color:var(--muted);
+}
+#tabs button.on { color:var(--text); border-bottom-color:var(--accent); font-weight:600; }
+#list { flex:1; overflow-y:auto; min-height:0; }
+#list .item { padding:10px 12px; border-bottom:1px solid var(--border); cursor:pointer; }
+#list .item.active { background:var(--bg-elev); box-shadow:inset 3px 0 0 var(--accent); }
+#list .item .t { font-size:14px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#list .item .s { font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#list .item .s .hl { background:rgba(255,213,0,.35); color:inherit; border-radius:2px; }
+#list .item .tagcount { font-size:11px; color:var(--muted); float:right; }
+#list .empty { padding:24px 14px; color:var(--muted); font-size:13px; text-align:center; line-height:1.7; }
+
+#editor { flex:1; display:flex; flex-direction:column; min-width:0; }
+#path {
+  padding:6px 12px; font-size:12px; color:var(--muted); border-bottom:1px solid var(--border);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:flex; gap:8px;
+}
+#path .grow { flex:1; overflow:hidden; text-overflow:ellipsis; }
+#text {
+  flex:1; width:100%; border:none; outline:none; resize:none; padding:12px 14px 40vh;
+  font:16px/1.75 ui-monospace,SFMono-Regular,Menlo,monospace;
+  background:var(--bg); color:var(--text);
+}
+#bar { display:flex; gap:6px; padding:8px 10px; border-top:1px solid var(--border); background:var(--bg-elev); align-items:center; }
+#bar #state { margin-left:auto; font-size:12px; color:var(--muted); }
+
+#toast {
+  position:fixed; left:50%; bottom:80px; transform:translateX(-50%);
+  background:rgba(20,20,20,.9); color:#fff; padding:8px 14px; border-radius:20px;
+  font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:80vw;
+  text-align:center; z-index:60;
+}
+#toast.show { opacity:1; }
+
+/* ---- 配对码 ---- */
+#gate {
+  position:fixed; inset:0; background:var(--bg); display:flex; flex-direction:column;
+  align-items:center; justify-content:center; gap:12px; padding:24px; z-index:99;
+}
+#gate input {
+  width:100%; max-width:240px; padding:12px; font-size:22px; letter-spacing:6px;
+  text-align:center; text-transform:uppercase; border:1px solid var(--border); border-radius:8px;
+  background:var(--bg); color:var(--text);
+}
+#gate p { color:var(--muted); font-size:13px; text-align:center; margin:0; max-width:280px; }
+
+/* ---- 浮层：快照列表 / 预览 ---- */
+#sheet {
+  position:fixed; inset:0; z-index:50; display:none;
+  background:rgba(0,0,0,.45); align-items:flex-end; justify-content:center;
+}
+#sheet.open { display:flex; }
+#sheet .panel {
+  background:var(--bg); width:100%; max-width:640px; max-height:78vh;
+  border-radius:14px 14px 0 0; display:flex; flex-direction:column; overflow:hidden;
+  animation:pop .16s ease-out;
+}
+@keyframes pop { from { transform:translateY(14px); opacity:.6; } to { transform:none; opacity:1; } }
+#sheet .head {
+  display:flex; align-items:center; gap:8px; padding:10px 14px;
+  border-bottom:1px solid var(--border); font-weight:600; font-size:14px; flex:0 0 auto;
+}
+#sheet .head .grow { flex:1; }
+#sheet .body { overflow-y:auto; flex:1; min-height:0; }
+#sheet .snap {
+  display:flex; align-items:center; gap:8px; padding:10px 14px;
+  border-bottom:1px solid var(--border); cursor:pointer; font-size:13px;
+}
+#sheet .snap:active { background:var(--bg-elev); }
+#sheet .snap .when { flex:1; }
+#sheet .snap .badge {
+  font-size:11px; padding:1px 6px; border-radius:10px;
+  background:var(--bg-elev); border:1px solid var(--border); color:var(--muted);
+}
+#sheet .snap .badge.name { color:var(--accent); border-color:var(--accent); }
+#sheet .prev { padding:12px 14px; white-space:pre-wrap; font:13px/1.7 ui-monospace,SFMono-Regular,Menlo,monospace; }
+#sheet .foot { display:flex; gap:8px; padding:10px 14px; border-top:1px solid var(--border); flex:0 0 auto; }
+#sheet .foot .grow { flex:1; }
+
+@media (max-width:640px) {
+  #side {
+    position:absolute; inset:0 auto 0 0; width:84%; max-width:none; z-index:30;
+    transform:translateX(-100%); transition:transform .18s;
+    box-shadow:6px 0 18px rgba(0,0,0,.18);
+  }
+  #side.open { transform:none; }
+}
+</style>
+</head>
+<body>
+<div id="gate">
+  <div style="font-size:17px;font-weight:600">输入配对码</div>
+  <input id="token" inputmode="latin" autocomplete="off" autocapitalize="characters" maxlength="6" placeholder="XXXXXX">
+  <button class="primary" onclick="unlock()">连接</button>
+  <p>配对码显示在电脑端「局域网」面板。同一 Wi-Fi 下才能连上。</p>
+</div>
+
+<header>
+  <button onclick="toggleSide()" aria-label="笔记列表">☰</button>
+  <span class="title">笔记</span>
+  <input id="q" type="search" placeholder="搜索正文…" oninput="onSearch()">
+  <button onclick="createNote()" title="新建笔记">＋</button>
+</header>
+
+<main>
+  <aside id="side">
+    <div id="tabs">
+      <button id="tab-notes" class="on" onclick="switchTab('notes')">笔记</button>
+      <button id="tab-tags" onclick="switchTab('tags')">标签</button>
+      <button id="tab-trash" onclick="switchTab('trash')">回收站</button>
+    </div>
+    <div id="list"></div>
+  </aside>
+
+  <div id="editor">
+    <div id="path"><span class="grow">未选择笔记</span></div>
+    <textarea id="text" placeholder="从左边选一篇，或点右上角 ＋ 新建" spellcheck="false"></textarea>
+  </div>
+</main>
+
+<div id="bar">
+  <button class="primary" onclick="save()">保存</button>
+  <button onclick="openHistory()" title="快照与版本历史">快照</button>
+  <button onclick="reloadCurrent()" title="丢弃修改，重新载入">重载</button>
+  <button class="danger" onclick="deleteCurrent()" title="移入回收站">删除</button>
+  <span id="state"></span>
+</div>
+
+<div id="sheet" onclick="closeSheet(event)">
+  <div class="panel" onclick="event.stopPropagation()">
+    <div class="head"><span class="grow" id="sheet-title"></span><button onclick="closeSheet()">关闭</button></div>
+    <div class="body" id="sheet-body"></div>
+    <div class="foot" id="sheet-foot"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+var TOKEN = localStorage.getItem("note-app.lan-token") || __TOKEN__;
+var current = null;      // 当前笔记路径
+var currentTitle = "";
+var dirty = false;
+var tab = "notes";       // notes | tags | trash
+var activeTag = "";
+var pending = null;      // 快照面板里正在预览的快照
+
+function $(id) { return document.getElementById(id); }
+function toast(msg) {
+  var t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(function () { t.classList.remove("show"); }, 2400);
+}
+function api(path, opts) {
+  opts = opts || {};
+  opts.headers = Object.assign({ "X-Note-Token": TOKEN }, opts.headers || {});
+  return fetch(path, opts).then(function (r) {
+    return r.json().then(function (j) {
+      if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
+      return j;
+    });
+  });
+}
+function unlock() {
+  var v = $("token").value.trim().toUpperCase();
+  if (v.length !== 6) { toast("配对码是 6 位"); return; }
+  TOKEN = v;
+  api("/api/health").then(function () {
+    localStorage.setItem("note-app.lan-token", TOKEN);
+    $("gate").style.display = "none";
+    boot();
+  }).catch(function (e) { toast(e.message); });
+}
+function toggleSide() { $("side").classList.toggle("open"); }
+function setState(s) { $("state").textContent = s; }
+
+// ---- 搜索 ----
+var searchTimer = null;
+function onSearch() {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(function () {
+    var q = $("q").value.trim();
+    if (q) {
+      // 搜索时临时切到笔记视图，结果就显示在那里
+      switchTab("notes", true);
+      api("/api/search?q=" + encodeURIComponent(q)).then(function (d) {
+        renderList(d.hits.map(function (h) {
+          return { path: h.path, title: h.title, sub: h.snippet, kind: "note" };
+        }));
+      }).catch(function (e) { toast(e.message); });
+    } else {
+      switchTab(tab, true);
+    }
+  }, 240);
+}
+
+// ---- 列表：三个视图共用一套渲染 ----
+function switchTab(next, silent) {
+  tab = next;
+  activeTag = "";
+  ["notes", "tags", "trash"].forEach(function (t) {
+    $("tab-" + t).classList.toggle("on", t === next);
+  });
+  if (silent) return;
+  if (next === "notes") loadNotes();
+  else if (next === "tags") loadTags();
+  else loadTrash();
+}
+
+function loadNotes() {
+  api("/api/notes").then(function (d) {
+    renderList(d.notes.map(function (n) {
+      return { path: n.path, title: n.title, sub: "", kind: "note" };
+    }));
+  }).catch(function (e) { toast(e.message); });
+}
+
+function loadTags() {
+  api("/api/tags").then(function (d) {
+    if (!d.tags.length) {
+      $("list").innerHTML = '<div class="empty">还没有标签。<br>在正文里写 #标签 就会出现在这里。</div>';
+      return;
+    }
+    var box = $("list"); box.innerHTML = "";
+    d.tags.forEach(function (t) {
+      var div = document.createElement("div");
+      div.className = "item" + (activeTag === t.tag ? " active" : "");
+      var title = document.createElement("div");
+      title.className = "t"; title.textContent = "#" + t.tag;
+      var count = document.createElement("span");
+      count.className = "tagcount"; count.textContent = t.count + " 篇";
+      title.appendChild(count);
+      div.appendChild(title);
+      div.onclick = function () { openTag(t.tag); };
+      box.appendChild(div);
+    });
+  }).catch(function (e) { toast(e.message); });
+}
+
+function openTag(tag) {
+  activeTag = tag;
+  api("/api/bytag?tag=" + encodeURIComponent(tag)).then(function (d) {
+    renderList(d.notes.map(function (n) {
+      return { path: n.path, title: n.title, sub: "#" + tag, kind: "note" };
+    }));
+  }).catch(function (e) { toast(e.message); });
+}
+
+function loadTrash() {
+  api("/api/trash").then(function (d) {
+    if (!d.entries.length) {
+      $("list").innerHTML = '<div class="empty">回收站是空的。</div>';
+      return;
+    }
+    var box = $("list"); box.innerHTML = "";
+    d.entries.forEach(function (e) {
+      var div = document.createElement("div");
+      div.className = "item";
+      var t = document.createElement("div");
+      t.className = "t"; t.textContent = e.title || e.path;
+      var s = document.createElement("div");
+      s.className = "s"; s.textContent = e.path;
+      div.appendChild(t); div.appendChild(s);
+      box.appendChild(div);
+    });
+    $("list").appendChild(note("回收站里的笔记需在电脑端恢复。"));
+  }).catch(function (e) { toast(e.message); });
+}
+
+function note(text) {
+  var p = document.createElement("div");
+  p.className = "empty"; p.textContent = text; return p;
+}
+
+function renderList(items) {
+  var box = $("list");
+  box.innerHTML = "";
+  if (!items.length) {
+    box.appendChild(note("还没有笔记。点右上角 ＋ 新建一篇。"));
+    return;
+  }
+  items.forEach(function (it) {
+    var div = document.createElement("div");
+    div.className = "item" + (it.path === current ? " active" : "");
+    div.dataset.path = it.path;
+    var t = document.createElement("div");
+    t.className = "t"; t.textContent = it.title || it.path;
+    div.appendChild(t);
+    if (it.sub) {
+      var s = document.createElement("div");
+      s.className = "s";
+      // 搜索片段里后端可能带 <mark>，这里只认纯文本，避免注入
+      s.textContent = it.sub;
+      div.appendChild(s);
+    }
+    div.onclick = function () { openNote(it.path); };
+    box.appendChild(div);
+  });
+}
+
+function openNote(path) {
+  if (dirty && !confirm("当前笔记有未保存的修改，仍要切换吗？")) return;
+  api("/api/note?path=" + encodeURIComponent(path)).then(function (d) {
+    current = d.path;
+    $("text").value = d.content;
+    $("path").innerHTML = "";
+    var g = document.createElement("span");
+    g.className = "grow"; g.textContent = d.path;
+    $("path").appendChild(g);
+    dirty = false; setState("");
+    $("side").classList.remove("open");
+    // 高亮当前项：按路径比对，别拿标题猜（同标题的两篇会一起亮）
+    document.querySelectorAll("#list .item").forEach(function (el) {
+      el.classList.toggle("active", el.dataset.path === d.path);
+    });
+  }).catch(function (e) { toast(e.message); });
+}
+
+function reloadCurrent() {
+  if (!current) return;
+  if (dirty && !confirm("放弃未保存的修改？")) return;
+  dirty = false;
+  openNote(current);
+}
+
+function save() {
+  if (!current) { toast("先选一篇笔记"); return; }
+  setState("保存中…");
+  api("/api/note", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: current, content: $("text").value })
+  }).then(function () {
+    dirty = false;
+    var t = new Date();
+    setState("已保存 " + t.toTimeString().slice(0, 5));
+  }).catch(function (e) { setState("保存失败"); toast(e.message); });
+}
+
+function createNote() {
+  var title = prompt("新笔记标题", "未命名");
+  if (title === null) return;
+  api("/api/new", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: title })
+  }).then(function (d) {
+    loadNotes();
+    openNote(d.path);
+  }).catch(function (e) { toast(e.message); });
+}
+
+function deleteCurrent() {
+  if (!current) { toast("先选一篇笔记"); return; }
+  if (!confirm("把「" + current + "」移入回收站？\n之后可以在电脑端的回收站里找回。")) return;
+  api("/api/delete", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: current })
+  }).then(function () {
+    dirty = false;
+    current = null;
+    $("text").value = "";
+    $("path").innerHTML = '<span class="grow">未选择笔记</span>';
+    setState("");
+    toast("已移入回收站");
+    if (tab === "trash") loadTrash(); else loadNotes();
+  }).catch(function (e) { toast(e.message); });
+}
+
+// ---- 快照面板 ----
+function fmtTime(unix) {
+  if (!unix) return "";
+  var d = new Date(unix * 1000);
+  var pad = function (n) { return String(n).padStart(2, "0"); };
+  return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+    " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+
+function openHistory() {
+  if (!current) { toast("先选一篇笔记"); return; }
+  if (dirty) {
+    if (!confirm("当前有未保存的修改。快照保存的是已落盘的内容，先保存吗？")) return;
+    save();
+  }
+  pending = null;
+  $("sheet-title").textContent = "版本快照";
+  $("sheet-body").innerHTML = '<div class="empty" style="padding:20px;color:var(--muted);font-size:13px">加载中…</div>';
+  $("sheet-foot").innerHTML = "";
+  $("sheet").classList.add("open");
+  loadSnapshots();
+}
+
+function loadSnapshots() {
+  api("/api/history?path=" + encodeURIComponent(current)).then(function (d) {
+    var body = $("sheet-body");
+    body.innerHTML = "";
+    if (!d.snapshots.length) {
+      body.innerHTML = '<div class="empty" style="padding:24px 16px;color:var(--muted);font-size:13px;text-align:center;line-height:1.8">这篇还没有快照。<br>点下面的「拍快照」把当前内容存成一个时间点，之后可随时切回来。</div>';
+    }
+    // 新的在上：手机上最想看到最近的时间点
+    d.snapshots.slice().reverse().forEach(function (s) {
+      var row = document.createElement("div");
+      row.className = "snap";
+      var when = document.createElement("span");
+      when.className = "when"; when.textContent = fmtTime(s.created_at);
+      row.appendChild(when);
+      if (s.label) {
+        var lb = document.createElement("span");
+        lb.className = "badge name"; lb.textContent = s.label; row.appendChild(lb);
+      } else if (s.milestone) {
+        var mb = document.createElement("span");
+        mb.className = "badge"; mb.textContent = "里程碑"; row.appendChild(mb);
+      }
+      var sz = document.createElement("span");
+      sz.className = "badge";
+      sz.textContent = s.size < 1024 ? (s.size + " B") : ((s.size / 1024).toFixed(1) + " KB");
+      row.appendChild(sz);
+      row.onclick = function () { previewSnapshot(s); };
+      body.appendChild(row);
+    });
+    var foot = $("sheet-foot");
+    foot.innerHTML = "";
+    var snapBtn = document.createElement("button");
+    snapBtn.className = "primary";
+    snapBtn.textContent = "拍快照";
+    snapBtn.onclick = takeSnapshot;
+    foot.appendChild(snapBtn);
+    var grow = document.createElement("span");
+    grow.className = "grow"; foot.appendChild(grow);
+    var close = document.createElement("button");
+    close.textContent = "关闭";
+    close.onclick = closeSheet;
+    foot.appendChild(close);
+  }).catch(function (e) {
+    $("sheet-body").innerHTML = '<div class="empty" style="padding:20px;color:var(--danger)">' + e.message + "</div>";
+  });
+}
+
+function takeSnapshot() {
+  if (!current) return;
+  var label = prompt("为当前内容创建一个快照。\n可填个名字方便以后认出来（留空则只记时间点）：", "");
+  if (label === null) return;
+  api("/api/snapshot", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: current, label: label })
+  }).then(function (d) {
+    if (d.created) toast("已创建快照");
+    else toast("内容与上一个快照相同，未重复创建");
+    loadSnapshots();
+  }).catch(function (e) { toast(e.message); });
+}
+
+function previewSnapshot(s) {
+  pending = s;
+  $("sheet-title").textContent = fmtTime(s.created_at) + (s.label ? " · " + s.label : "");
+  $("sheet-body").innerHTML = '<div class="empty" style="padding:20px;color:var(--muted);font-size:13px">读取中…</div>';
+  $("sheet-foot").innerHTML = "";
+  api("/api/snapshot?path=" + encodeURIComponent(current) + "&id=" + encodeURIComponent(s.id)).then(function (d) {
+    var pre = document.createElement("div");
+    pre.className = "prev";
+    pre.textContent = d.content || "（空）";
+    $("sheet-body").innerHTML = "";
+    $("sheet-body").appendChild(pre);
+    var foot = $("sheet-foot");
+    var back = document.createElement("button");
+    back.textContent = "返回";
+    back.onclick = loadSnapshots;
+    foot.appendChild(back);
+    var grow = document.createElement("span");
+    grow.className = "grow"; foot.appendChild(grow);
+    var restore = document.createElement("button");
+    restore.className = "primary";
+    restore.textContent = "恢复到这个时间点";
+    restore.onclick = function () { restoreSnapshot(s); };
+    foot.appendChild(restore);
+  }).catch(function (e) {
+    $("sheet-body").innerHTML = '<div class="empty" style="padding:20px;color:var(--danger)">' + e.message + "</div>";
+  });
+}
+
+function restoreSnapshot(s) {
+  if (!confirm("恢复到 " + fmtTime(s.created_at) + " 的内容？\n\n当前内容会先自动存成一份快照，可再恢复回来。")) return;
+  if (dirty && !confirm("当前还有未保存的修改，恢复会覆盖它们。继续？")) return;
+  api("/api/restore", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path: current, id: s.id })
+  }).then(function (d) {
+    $("text").value = d.content;
+    dirty = false;
+    setState("已恢复");
+    closeSheet();
+    toast("已回到该时间点");
+  }).catch(function (e) { toast(e.message); });
+}
+
+function closeSheet(ev) {
+  if (ev && ev.target !== $("sheet")) return;
+  $("sheet").classList.remove("open");
+  $("sheet-body").innerHTML = "";
+  $("sheet-foot").innerHTML = "";
+}
+
+// ---- 事件 ----
+$("text").addEventListener("input", function () { dirty = true; setState("未保存"); });
+$("text").addEventListener("blur", function () { if (dirty && current) save(); });
+window.addEventListener("beforeunload", function (e) {
+  if (dirty) { e.preventDefault(); e.returnValue = ""; }
+});
+// 电脑端关掉局域网时，手机这边要立刻停止编辑，否则改动会全部丢失
+window.addEventListener("pagehide", function () { if (dirty && current) save(); });
+
+function boot() {
+  loadNotes();
+}
+
+// 有历史令牌就直接进，省一次点击
+if (TOKEN && TOKEN.length === 6) {
+  api("/api/health").then(function () {
+    $("gate").style.display = "none";
+    boot();
+  }).catch(function () { $("gate").style.display = "flex"; });
+}
+</script>
+</body>
+</html>

@@ -506,6 +506,44 @@ fn handle_conn(mut stream: TcpStream, root: &str, token: &str) -> Result<(), Str
             Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
             Err(e) => err_json(&mut stream, 500, "Internal Server Error", &e),
         }
+        // ---- M14：手机端补齐「快照 / 回收站 / 按标签」----
+        ("GET", "/api/history") => {
+            let path = request.param("path").unwrap_or("").to_string();
+            match api_history(root, &path) {
+                Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
+                Err(e) => err_json(&mut stream, 400, "Bad Request", &e),
+            }
+        }
+        ("GET", "/api/snapshot") => {
+            let path = request.param("path").unwrap_or("").to_string();
+            match api_read_snapshot(root, &path, request.param("id").unwrap_or("")) {
+                Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
+                Err(e) => err_json(&mut stream, 400, "Bad Request", &e),
+            }
+        }
+        ("POST", "/api/snapshot") => match api_take_snapshot(root, &request.body) {
+            Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
+            Err(e) => err_json(&mut stream, 400, "Bad Request", &e),
+        },
+        ("POST", "/api/restore") => match api_restore(root, &request.body) {
+            Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
+            Err(e) => err_json(&mut stream, 400, "Bad Request", &e),
+        },
+        ("GET", "/api/bytag") => {
+            let tag = request.param("tag").unwrap_or("").to_string();
+            match api_by_tag(root, &tag) {
+                Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
+                Err(e) => err_json(&mut stream, 400, "Bad Request", &e),
+            }
+        }
+        ("GET", "/api/trash") => match api_trash(root) {
+            Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
+            Err(e) => err_json(&mut stream, 500, "Internal Server Error", &e),
+        },
+        ("POST", "/api/delete") => match api_delete(root, &request.body) {
+            Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
+            Err(e) => err_json(&mut stream, 400, "Bad Request", &e),
+        },
         _ => err_json(&mut stream, 404, "Not Found", "没有这个接口"),
     }
     Ok(())
@@ -604,266 +642,125 @@ fn api_new(root: &str, body: &[u8]) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "ok": true, "path": meta.path, "title": meta.title }))
 }
 
+// ---------------------------------------------------------------- M14：手机端补齐能力
+
+/// 列出某篇笔记的快照（时间正序）。
+fn api_history(root: &str, path: &str) -> Result<serde_json::Value, String> {
+    let conn = crate::store::open(root)?;
+    let note_id = crate::store::note_id(&conn, path)?
+        .ok_or_else(|| format!("这篇笔记还没有索引，无历史记录: {path}"))?;
+    let list = crate::history::list_snapshots(root, &note_id)?;
+    Ok(serde_json::json!({ "ok": true, "snapshots": list }))
+}
+
+/// 读取某条快照正文（供手机端预览）。
+fn api_read_snapshot(root: &str, path: &str, snapshot_id: &str) -> Result<serde_json::Value, String> {
+    if snapshot_id.is_empty() {
+        return Err("缺少 id".into());
+    }
+    let conn = crate::store::open(root)?;
+    let note_id = crate::store::note_id(&conn, path)?
+        .ok_or_else(|| format!("这篇笔记还没有索引: {path}"))?;
+    let content = crate::history::read_snapshot(root, &note_id, snapshot_id)?;
+    Ok(serde_json::json!({ "ok": true, "content": content }))
+}
+
+/// 手机端手动拍一张快照。
+fn api_take_snapshot(root: &str, body: &[u8]) -> Result<serde_json::Value, String> {
+    let value = parse_body(body)?;
+    let path = value
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少 path".to_string())?;
+    let label = value.get("label").and_then(|v| v.as_str()).unwrap_or("");
+    let content = crate::vault::read_note(root, path)?;
+    let mut conn = crate::store::open(root)?;
+    let note_id = crate::store::ensure_note(&mut conn, path)?;
+    match crate::history::snapshot(root, &note_id, &content)? {
+        None => Ok(serde_json::json!({ "ok": true, "created": false })),
+        Some(meta) => {
+            let meta = match label.trim() {
+                "" => meta,
+                name => crate::history::mark_milestone(root, &note_id, &meta.id, name)?,
+            };
+            Ok(serde_json::json!({ "ok": true, "created": true, "snapshot": meta }))
+        }
+    }
+}
+
+/// 恢复到某条快照：先给当前正文拍一张（保证可撤销），再写回。
+fn api_restore(root: &str, body: &[u8]) -> Result<serde_json::Value, String> {
+    let value = parse_body(body)?;
+    let path = value
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少 path".to_string())?;
+    let snapshot_id = value
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少 id".to_string())?;
+    let current = crate::vault::read_note(root, path)?;
+    let mut conn = crate::store::open(root)?;
+    let note_id = crate::store::ensure_note(&mut conn, path)?;
+    let restored = crate::history::restore(root, &note_id, snapshot_id, &current)?;
+    crate::write_note_at(root, path, &restored)?;
+    Ok(serde_json::json!({ "ok": true, "content": restored }))
+}
+
+/// 按标签列笔记。
+fn api_by_tag(root: &str, tag: &str) -> Result<serde_json::Value, String> {
+    if tag.is_empty() {
+        return Err("缺少 tag".into());
+    }
+    let conn = crate::store::open(root)?;
+    let hits = crate::store::notes_by_tag(&conn, tag)?;
+    let list: Vec<serde_json::Value> = hits
+        .iter()
+        .map(|h| serde_json::json!({ "path": h.path, "title": h.title }))
+        .collect();
+    Ok(serde_json::json!({ "ok": true, "notes": list }))
+}
+
+/// 回收站列表。
+fn api_trash(root: &str) -> Result<serde_json::Value, String> {
+    let list = crate::vault::list_trash(root)?;
+    Ok(serde_json::json!({ "ok": true, "entries": list }))
+}
+
+/// 删除一篇笔记（进回收站，不是抹掉）。
+fn api_delete(root: &str, body: &[u8]) -> Result<serde_json::Value, String> {
+    let value = parse_body(body)?;
+    let path = value
+        .get("path")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "缺少 path".to_string())?;
+    if !path.ends_with(".md") {
+        return Err("只能删除 .md 笔记".into());
+    }
+    crate::vault::trash_note(root, path)?;
+    // 墓碑：让同步知道这篇被删了，而不是「本地漏了」
+    let conn = crate::store::open(root)?;
+    if let Some(id) = crate::store::note_id(&conn, path)? {
+        let _ = crate::store::mark_deleted(&conn, &id);
+    }
+    Ok(serde_json::json!({ "ok": true, "path": path }))
+}
+
 // ---------------------------------------------------------------- 手机端页面
 
-/// 手机端单页应用。全部内联：局域网里可能没有外网，不能依赖 CDN。
+/// 手机端单页应用（M14 重写）。
 ///
-/// 交互刻意做得像便签：左边列表（窄屏时折叠成抽屉）、右边编辑区、顶部搜索。
-/// 保存是手动的「保存」按钮 + 失焦自动保存，因为手机上打字时就地重排会顶跳。
+/// 模板放在 `src/web/lan.html`，用 `include_str!` 编进来：早先整页塞在
+/// `format!` 的字符串里，CSS/JS 的每个花括号都得写成 `{{}}`，改一次样式
+/// 要全文替换转义，极易漏。现在页面是普通 HTML 文件，只有令牌一个插值点。
+///
+/// 全部内联：局域网里可能没有外网，不能依赖 CDN。
 fn page_html(token: &str) -> String {
-    // 令牌只用于页面初始化时给个默认值，真正的校验在后端
+    const TEMPLATE: &str = include_str!("web/lan.html");
+    // 令牌只用于页面初始化时给个默认值，真正的校验在后端。
+    // 用 JSON 序列化转义，令牌里若混进引号也不会破坏脚本文本。
     let token_js = serde_json::to_string(token).unwrap_or_else(|_| "\"\"".to_string());
-    format!(
-        r##"<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#1f2328">
-<title>笔记 · 局域网</title>
-<style>
-:root {{
-  --bg:#ffffff; --bg-elev:#f6f8fa; --bg-side:#f6f8fa; --text:#1f2328; --muted:#59636e;
-  --border:#d1d9e0; --accent:#0969da; --danger:#cf222e; --code:#f6f8fa;
-}}
-@media (prefers-color-scheme: dark) {{
-  :root {{
-    --bg:#0d1117; --bg-elev:#161b22; --bg-side:#0d1117; --text:#e6edf3; --muted:#9198a1;
-    --border:#30363d; --accent:#4493f8; --danger:#f85149; --code:#161b22;
-  }}
-}}
-* {{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }}
-html,body {{ margin:0; height:100%; }}
-body {{
-  background:var(--bg); color:var(--text);
-  font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans SC",sans-serif;
-  display:flex; flex-direction:column; overflow:hidden;
-  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-}}
-header {{
-  display:flex; align-items:center; gap:8px; padding:8px 10px;
-  border-bottom:1px solid var(--border); background:var(--bg-elev); flex:0 0 auto;
-}}
-header .title {{ font-weight:600; font-size:14px; white-space:nowrap; }}
-header input[type=search] {{
-  flex:1; min-width:0; padding:7px 10px; font-size:14px; color:var(--text);
-  background:var(--bg); border:1px solid var(--border); border-radius:6px;
-}}
-button {{
-  font:inherit; font-size:14px; padding:7px 11px; border-radius:6px; cursor:pointer;
-  background:var(--bg); color:var(--text); border:1px solid var(--border);
-}}
-button.primary {{ background:var(--accent); border-color:var(--accent); color:#fff; }}
-button:active {{ opacity:.7; }}
-main {{ flex:1; display:flex; min-height:0; position:relative; }}
-#list {{
-  width:38%; max-width:300px; overflow-y:auto; border-right:1px solid var(--border);
-  background:var(--bg-side); flex:0 0 auto;
-}}
-#list .item {{ padding:10px 12px; border-bottom:1px solid var(--border); cursor:pointer; }}
-#list .item.active {{ background:var(--bg-elev); box-shadow:inset 3px 0 0 var(--accent); }}
-#list .item .t {{ font-size:14px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
-#list .item .s {{ font-size:12px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
-#editor {{ flex:1; display:flex; flex-direction:column; min-width:0; }}
-#path {{ padding:6px 12px; font-size:12px; color:var(--muted); border-bottom:1px solid var(--border); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }}
-#text {{
-  flex:1; width:100%; border:none; outline:none; resize:none; padding:12px 14px 40vh;
-  font:16px/1.75 ui-monospace,SFMono-Regular,Menlo,monospace;
-  background:var(--bg); color:var(--text);
-}}
-#bar {{ display:flex; gap:8px; padding:8px 10px; border-top:1px solid var(--border); background:var(--bg-elev); }}
-#toast {{
-  position:fixed; left:50%; bottom:72px; transform:translateX(-50%);
-  background:rgba(20,20,20,.9); color:#fff; padding:8px 14px; border-radius:20px;
-  font-size:13px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:80vw;
-}}
-#toast.show {{ opacity:1; }}
-#gate {{ position:fixed; inset:0; background:var(--bg); display:flex; flex-direction:column;
-  align-items:center; justify-content:center; gap:12px; padding:24px; z-index:99; }}
-#gate input {{ width:100%; max-width:240px; padding:12px; font-size:22px; letter-spacing:6px;
-  text-align:center; text-transform:uppercase; border:1px solid var(--border); border-radius:8px;
-  background:var(--bg); color:var(--text); }}
-#gate p {{ color:var(--muted); font-size:13px; text-align:center; margin:0; max-width:280px; }}
-@media (max-width:640px) {{
-  #list {{ position:absolute; inset:0 auto 0 0; width:82%; max-width:none; z-index:10;
-    transform:translateX(-100%); transition:transform .18s; box-shadow:6px 0 18px rgba(0,0,0,.18); }}
-  #list.open {{ transform:none; }}
-}}
-</style>
-</head>
-<body>
-<div id="gate">
-  <div style="font-size:17px;font-weight:600">输入配对码</div>
-  <input id="token" inputmode="latin" autocomplete="off" autocapitalize="characters" maxlength="6" placeholder="XXXXXX">
-  <button class="primary" onclick="unlock()">连接</button>
-  <p>配对码显示在电脑端「局域网」面板。同一 Wi-Fi 下才能连上。</p>
-</div>
-
-<header>
-  <button onclick="toggleList()" aria-label="笔记列表">☰</button>
-  <span class="title">笔记</span>
-  <input id="q" type="search" placeholder="搜索…" oninput="onSearch()">
-  <button onclick="createNote()">＋</button>
-</header>
-<main>
-  <div id="list"></div>
-  <div id="editor">
-    <div id="path">未选择笔记</div>
-    <textarea id="text" placeholder="从左边选一篇，或点右上角 ＋ 新建" spellcheck="false"></textarea>
-  </div>
-</main>
-<div id="bar">
-  <button class="primary" onclick="save()">保存</button>
-  <button onclick="reloadCurrent()">重新载入</button>
-  <span id="state" style="margin-left:auto;font-size:12px;color:var(--muted);align-self:center"></span>
-</div>
-<div id="toast"></div>
-
-<script>
-var TOKEN = localStorage.getItem("note-app.lan-token") || {token_js};
-var current = null;
-var dirty = false;
-
-function $(id) {{ return document.getElementById(id); }}
-function toast(msg) {{
-  var t = $("toast"); t.textContent = msg; t.classList.add("show");
-  clearTimeout(t._h); t._h = setTimeout(function () {{ t.classList.remove("show"); }}, 2200);
-}}
-function api(path, opts) {{
-  opts = opts || {{}};
-  opts.headers = Object.assign({{ "X-Note-Token": TOKEN }}, opts.headers || {{}});
-  return fetch(path, opts).then(function (r) {{
-    return r.json().then(function (j) {{
-      if (!r.ok || j.ok === false) throw new Error(j.error || ("HTTP " + r.status));
-      return j;
-    }});
-  }});
-}}
-function unlock() {{
-  var v = $("token").value.trim().toUpperCase();
-  if (v.length !== 6) {{ toast("配对码是 6 位"); return; }}
-  TOKEN = v;
-  api("/api/health").then(function () {{
-    localStorage.setItem("note-app.lan-token", TOKEN);
-    $("gate").style.display = "none";
-    loadNotes();
-  }}).catch(function (e) {{ toast(e.message); }});
-}}
-function toggleList() {{ $("list").classList.toggle("open"); }}
-function setState(s) {{ $("state").textContent = s; }}
-
-var searchTimer = null;
-function onSearch() {{
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(function () {{
-    var q = $("q").value.trim();
-    if (!q) {{ loadNotes(); return; }}
-    api("/api/search?q=" + encodeURIComponent(q)).then(function (d) {{
-      renderList(d.hits.map(function (h) {{
-        return {{ path: h.path, title: h.title, sub: h.snippet }};
-      }}));
-    }}).catch(function (e) {{ toast(e.message); }});
-  }}, 220);
-}}
-
-function loadNotes() {{
-  api("/api/notes").then(function (d) {{
-    renderList(d.notes.map(function (n) {{
-      return {{ path: n.path, title: n.title, sub: "" }};
-    }}));
-  }}).catch(function (e) {{ toast(e.message); }});
-}}
-
-function renderList(items) {{
-  var box = $("list");
-  box.innerHTML = "";
-  if (!items.length) {{
-    var empty = document.createElement("div");
-    empty.className = "item";
-    empty.textContent = "还没有笔记";
-    box.appendChild(empty);
-    return;
-  }}
-  items.forEach(function (it) {{
-    var div = document.createElement("div");
-    div.className = "item" + (it.path === current ? " active" : "");
-    var t = document.createElement("div"); t.className = "t"; t.textContent = it.title || it.path;
-    div.appendChild(t);
-    if (it.sub) {{
-      var s = document.createElement("div"); s.className = "s"; s.textContent = it.sub;
-      div.appendChild(s);
-    }}
-    div.onclick = function () {{ openNote(it.path); }};
-    box.appendChild(div);
-  }});
-}}
-
-function openNote(path) {{
-  if (dirty && !confirm("当前笔记有未保存的修改，仍要切换吗？")) return;
-  api("/api/note?path=" + encodeURIComponent(path)).then(function (d) {{
-    current = d.path;
-    $("text").value = d.content;
-    $("path").textContent = d.path;
-    dirty = false; setState("");
-    $("list").classList.remove("open");
-    document.querySelectorAll("#list .item").forEach(function (el) {{
-      el.classList.toggle("active", el.querySelector(".t").textContent === (d.content.split("\n")[0] || "").replace(/^#+\s*/, ""));
-    }});
-    loadNotes();
-  }}).catch(function (e) {{ toast(e.message); }});
-}}
-
-function reloadCurrent() {{
-  if (!current) return;
-  if (dirty && !confirm("放弃未保存的修改？")) return;
-  dirty = false;
-  openNote(current);
-}}
-
-function save() {{
-  if (!current) {{ toast("先选一篇笔记"); return; }}
-  setState("保存中…");
-  api("/api/note", {{
-    method: "POST",
-    headers: {{ "Content-Type": "application/json" }},
-    body: JSON.stringify({{ path: current, content: $("text").value }})
-  }}).then(function () {{
-    dirty = false; setState("已保存 " + new Date().toLocaleTimeString());
-    loadNotes();
-  }}).catch(function (e) {{ setState("保存失败"); toast(e.message); }});
-}}
-
-function createNote() {{
-  var title = prompt("新笔记标题", "未命名");
-  if (title === null) return;
-  api("/api/new", {{
-    method: "POST",
-    headers: {{ "Content-Type": "application/json" }},
-    body: JSON.stringify({{ title: title }})
-  }}).then(function (d) {{
-    loadNotes();
-    openNote(d.path);
-  }}).catch(function (e) {{ toast(e.message); }});
-}}
-
-$("text").addEventListener("input", function () {{ dirty = true; setState("未保存"); }});
-$("text").addEventListener("blur", function () {{ if (dirty && current) save(); }});
-window.addEventListener("beforeunload", function (e) {{
-  if (dirty) {{ e.preventDefault(); e.returnValue = ""; }}
-}});
-
-// 有历史令牌就直接进，省一次点击
-if (TOKEN && TOKEN.length === 6) {{
-  api("/api/health").then(function () {{
-    $("gate").style.display = "none";
-    loadNotes();
-  }}).catch(function () {{ $("gate").style.display = "flex"; }});
-}}
-</script>
-</body>
-</html>
-"##
-    )
+    TEMPLATE.replace("__TOKEN__", &token_js)
 }
 
 #[cfg(test)]
@@ -916,6 +813,12 @@ mod tests {
         // 令牌里如果混进引号，必须被转义成 JSON 字符串，不能破坏脚本
         let tricky = page_html("a\";alert(1);//");
         assert!(!tricky.contains("var TOKEN = localStorage.getItem(\"note-app.lan-token\") || a\";alert(1);//"));
+        // 模板里不应残留占位符
+        assert!(!html.contains("__TOKEN__"));
+        // M14 新增的三个视图与快照面板必须在页面里
+        for needle in ["id=\"tab-tags\"", "id=\"tab-trash\"", "id=\"sheet\"", "/api/history", "/api/snapshot"] {
+            assert!(html.contains(needle), "页面缺少 {needle}");
+        }
     }
 
     #[test]
