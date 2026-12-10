@@ -68,5 +68,8 @@ release/
 tmp/
 *.tmp
 
+# 局域网联调用的临时笔记库（只在验证手机端页面时用）
+.tmp-lan-vault/
+
 # npm 配置可能含私有 registry 凭证，不入库
 .npmrc

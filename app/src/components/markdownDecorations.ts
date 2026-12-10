@@ -78,6 +78,14 @@ const CODE_NODES = new Set(["FencedCode", "CodeBlock", "InlineCode"]);
 export interface DecorationOptions {
   /** 笔记库根目录的绝对路径；用于把 Markdown 里的相对图片路径解析成可加载 URL */
   vaultRoot?: string | null;
+  /**
+   * 当前笔记相对库根的路径（例如 `周报/50周.md`）。
+   *
+   * 图片现在跟笔记一起存放（`周报/50周.assets/xxx.png`），正文里写的是
+   * **相对笔记目录**的路径，所以解析基准是这篇笔记所在的文件夹，而不是库根。
+   * 不传则退回库根（历史 `./attachments/...` 的写法仍然正确）。
+   */
+  notePath?: string | null;
   /** 点击 `[[wiki-link]]` 时回调目标名（R8 双链跳转） */
   onWikiLink?: (target: string) => void;
 }
@@ -629,21 +637,40 @@ function overlaps(from: number, to: number, ranges: readonly { from: number; to:
 }
 
 /** 把 Markdown 里的图片地址解析为浏览器可加载的 URL */
-function resolveImageSrc(raw: string, vaultRoot?: string | null): string | null {
+function resolveImageSrc(
+  raw: string,
+  vaultRoot?: string | null,
+  notePath?: string | null,
+): string | null {
   const src = raw.trim();
   if (!src) return null;
   if (/^(https?:)?\/\//i.test(src) || src.startsWith("data:")) return src;
-  // 本地相对/绝对路径：交给 Tauri 的 asset 协议
   if (!vaultRoot) return null;
   const normalized = src.replace(/^\.\//, "").replace(/\\/g, "/");
+  const base = noteDirOf(vaultRoot, notePath);
   const absolute = /^[A-Za-z]:\//.test(normalized) || normalized.startsWith("/")
     ? normalized
-    : `${vaultRoot.replace(/\\/g, "/").replace(/\/+$/, "")}/${normalized}`;
+    : `${base}/${normalized}`;
   try {
     return convertFileSrc(absolute);
   } catch {
     return null;
   }
+}
+
+/**
+ * 图片路径的解析基准：这篇笔记所在的文件夹。
+ *
+ * 图片与笔记同目录（`周报/50周.md` + `周报/50周.assets/`），所以 `./50周.assets/a.png`
+ * 只有相对「周报」才成立。早期笔记里的 `./attachments/a.png` 是相对库根写的，
+ * 两者不能同时用一个基准——这也是为什么需要显式的 `notePath`。
+ */
+function noteDirOf(vaultRoot: string, notePath?: string | null): string {
+  const root = vaultRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+  if (!notePath) return root;
+  const rel = notePath.replace(/\\/g, "/");
+  const slash = rel.lastIndexOf("/");
+  return slash < 0 ? root : `${root}/${rel.slice(0, slash)}`;
 }
 
 interface Built {
@@ -986,7 +1013,7 @@ function buildDecorations(state: EditorState, opts: DecorationOptions): Built {
     if (inCode(from, to)) continue;
     const line = state.doc.lineAt(from);
     if (overlaps(line.from, line.to, activeLines)) continue; // 编辑该行时保留 Markdown 原文
-    const src = resolveImageSrc(m[2], opts.vaultRoot);
+    const src = resolveImageSrc(m[2], opts.vaultRoot, opts.notePath);
     if (!src) continue;
     replaces.push({ from, to, widget: new ImageWidget(src, m[1]), block: false });
   }

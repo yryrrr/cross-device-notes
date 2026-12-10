@@ -1466,6 +1466,50 @@ body,
   word-break: break-all;
 }
 
+/* 按笔记分组的附件列表：同名图片分属不同笔记，必须能一眼看出归属 */
+.attach-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.attach-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-soft);
+  /* 分组名是笔记标题，可能很长；截断而不是撑开面板 */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.attach-group-count {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--surface-2, rgba(128, 128, 128, 0.16));
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.attach-group-badge {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 400;
+  font-size: 11px;
+}
+
 .side-notice {
   margin: 0 0 8px;
   padding: 4px 8px;

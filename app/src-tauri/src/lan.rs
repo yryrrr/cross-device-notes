@@ -410,6 +410,33 @@ fn write_response(
     let _ = stream.flush();
 }
 
+/// 和 `write_response` 一样，但允许调用方指定缓存策略。
+///
+/// 为什么需要：`no-store` 对 API 是对的（笔记随时会改），但对**附件字节**是
+/// 灾难——手机端每翻一次笔记都要重新下载全部图片。附件是内容寻址的（文件名
+/// 含哈希），同一路径的内容永不变化，可以放心长缓存。
+fn write_response_cached(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    cache_control: &str,
+    body: &[u8],
+) {
+    let head = format!(
+        "HTTP/1.1 {status} {reason}\r\n\
+         Content-Type: {content_type}\r\n\
+         Content-Length: {}\r\n\
+         Cache-Control: {cache_control}\r\n\
+         X-Content-Type-Options: nosniff\r\n\
+         Connection: close\r\n\r\n",
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
 fn json_response(stream: &mut TcpStream, status: u16, reason: &str, body: &str) {
     write_response(
         stream,
@@ -468,6 +495,29 @@ fn handle_conn(mut stream: TcpStream, root: &str, token: &str) -> Result<(), Str
             let payload = serde_json::json!({ "ok": true, "app": "note-app" }).to_string();
             json_response(&mut stream, 200, "OK", &payload);
         }
+        // 笔记里的图片：手机端没有 asset:// 协议，只能从这里取
+        ("GET", "/api/asset") => {
+            let rel = request.param("path").unwrap_or("").to_string();
+            match api_asset(root, &rel) {
+                Ok((ctype, bytes)) => {
+                    // 图片是内容寻址的（文件名自带哈希），同一路径永不改内容，
+                    // 可以让浏览器长缓存；这直接决定手机端翻笔记时的加载速度。
+                    write_response_cached(
+                        &mut stream,
+                        200,
+                        "OK",
+                        &ctype,
+                        "public, max-age=31536000, immutable",
+                        &bytes,
+                    );
+                }
+                Err(e) => err_json(&mut stream, 404, "Not Found", &e),
+            }
+        }
+        ("GET", "/api/assets") => match api_list_assets(root) {
+            Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
+            Err(e) => err_json(&mut stream, 500, "Internal Server Error", &e),
+        },
         ("GET", "/api/info") => match api_info(root) {
             Ok(v) => json_response(&mut stream, 200, "OK", &v.to_string()),
             Err(e) => err_json(&mut stream, 500, "Internal Server Error", &e),
@@ -746,6 +796,63 @@ fn api_delete(root: &str, body: &[u8]) -> Result<serde_json::Value, String> {
     Ok(serde_json::json!({ "ok": true, "path": path }))
 }
 
+// ---------------------------------------------------------------- 附件 / 图片
+
+/// 图片内容类型（浏览器要靠它决定是渲染还是下载）。
+fn content_type_for(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "pdf" => "application/pdf",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// `GET /api/asset?path=<库根相对路径>` —— 把笔记里引用的图片字节发出去。
+///
+/// 手机端看不到 `asset://` 协议，正文里的 `./50周.assets/xxx.png` 必须由这个
+/// 接口兜底；同时它也顺便解决了历史 `attachments/` 里的老图。
+///
+/// 安全边界：
+/// - 必须带令牌（在调用方 `Request::authorized` 里已经校验过）；
+/// - 只允许读**库内**的普通文件：`..`、绝对路径、盘符一律拒绝（`read_asset` 里再做
+///   一次 canonicalize 后的前缀比对，防符号链接逃逸）；
+/// - 大小上限沿用附件的 64 MiB，避免一个巨大文件把手机流量和内存打满。
+fn api_asset(root: &str, rel: &str) -> Result<(String, Vec<u8>), String> {
+    let rel = rel.trim();
+    if rel.is_empty() {
+        return Err("缺少 path".to_string());
+    }
+    let bytes = crate::attachments::read_asset(root, rel)?;
+    Ok((content_type_for(rel).to_string(), bytes))
+}
+
+/// `GET /api/assets` —— 附件清单，供手机端「图片 / 附件」页浏览。
+fn api_list_assets(root: &str) -> Result<serde_json::Value, String> {
+    let items: Vec<serde_json::Value> = crate::attachments::list(root)?
+        .into_iter()
+        .map(|a| {
+            serde_json::json!({
+                "path": a.rel_path,
+                "name": a.name,
+                "size": a.size,
+                "image": a.image,
+                "notePath": a.note_path,
+                "noteTitle": a.note_title,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({ "ok": true, "assets": items }))
+}
+
 // ---------------------------------------------------------------- 手机端页面
 
 /// 手机端单页应用（M14 重写）。
@@ -925,5 +1032,41 @@ mod tests {
         let s = status("D:/none");
         assert!(!s.running);
         assert_eq!(s.token.len(), 6);
+    }
+
+    /// 手机端图片接口：能读到笔记 `.assets/` 里的图，且拒绝一切越界读法。
+    #[test]
+    fn asset_endpoint_serves_assets_and_rejects_escapes() {
+        let t = crate::test_support::temp_root("lan-asset");
+        let root = t.display().to_string();
+        crate::vault::create_vault(&root).unwrap();
+        crate::vault::write_note(&root, "周报/50周.md", "# 50周\n").unwrap();
+        let imported =
+            crate::attachments::import_bytes(&root, "周报/50周.md", "截图.png", b"PNG-DATA")
+                .unwrap();
+
+        // 正常读取：拿得到字节，Content-Type 按扩展名给
+        let (ctype, bytes) = api_asset(&root, &imported.rel_path).unwrap();
+        assert_eq!(bytes, b"PNG-DATA");
+        assert_eq!(ctype, "image/png");
+
+        // 越界：正文文件、侧车、任意其它目录、路径穿越，一律拒绝
+        for bad in [
+            "周报/50周.md",
+            "note-app.json",
+            ".note-app/index.sqlite",
+            "随便/a.png",
+            "周报/../周报/50周.assets/x.png",
+            "D:/Windows/win.ini",
+            "",
+        ] {
+            assert!(
+                api_asset(&root, bad).is_err(),
+                "应拒绝读取: {bad}"
+            );
+        }
+        // `.assets` 里的文件不存在时是「没找到」，不是 panic
+        assert!(api_asset(&root, "周报/50周.assets/nope.png").is_err());
+        let _ = std::fs::remove_dir_all(&t);
     }
 }

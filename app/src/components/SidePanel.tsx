@@ -34,6 +34,10 @@ export interface AttachmentInfo {
   cid: string | null;
   size: number;
   image: boolean;
+  /** 所属笔记的库内路径（`周报/50周.md`）；历史 `attachments/` 里的附件为 null */
+  note_path?: string | null;
+  /** 所属笔记的标题，用于分组显示 */
+  note_title?: string | null;
 }
 
 export type PanelTab = "tags" | "backlinks" | "attachments" | "trash";
@@ -63,6 +67,51 @@ function fmtSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+interface AttachGroup {
+  key: string;
+  title: string;
+  hint: string;
+  /** 是否是当前正在编辑的这篇笔记的附件 */
+  current: boolean;
+  items: AttachmentInfo[];
+}
+
+/**
+ * 按所属笔记分组。
+ *
+ * 附件现在跟着笔记各存一份（`周报/50周.assets/`），一个库里有几十个同名
+ * `image.png` 很正常 —— 平铺列表里根本分不清哪张是哪篇的图。所以按笔记分组，
+ * 并把当前笔记提到最前面。
+ * 历史 `attachments/` 里的附件没有归属笔记，单独归到「未归档附件」。
+ */
+function groupAttachments(items: AttachmentInfo[], currentPath: string | null): AttachGroup[] {
+  const map = new Map<string, AttachGroup>();
+  for (const a of items) {
+    const notePath = a.note_path ?? null;
+    const key = notePath ?? "";
+    let g = map.get(key);
+    if (!g) {
+      g = {
+        key: key || "__legacy__",
+        title: notePath ? (a.note_title?.trim() || notePath.replace(/\.md$/i, "")) : "未归档附件",
+        hint: notePath ?? "旧版 attachments/ 目录里的文件",
+        current: notePath !== null && notePath === currentPath,
+        items: [],
+      };
+      map.set(key, g);
+    }
+    g.items.push(a);
+  }
+  const groups = [...map.values()];
+  groups.sort((x, y) => {
+    if (x.current !== y.current) return x.current ? -1 : 1;
+    if (x.key === "__legacy__") return 1;
+    if (y.key === "__legacy__") return -1;
+    return x.title.localeCompare(y.title, "zh-Hans-CN");
+  });
+  return groups;
 }
 
 function fmtDate(unix: number): string {  if (!unix) return "";
@@ -392,24 +441,37 @@ export default function SidePanel({
                 还没有附件。把图片直接粘贴或拖进正文即可自动导入。
               </p>
             ) : (
-              <ul className="side-list attach-list">
-                {attachments.map((a) => (
-                  <li key={a.name}>
-                    <span className="side-item-title">{a.name}</span>
-                    <span className="side-item-sub">
-                      {fmtSize(a.size)}
-                      {a.cid ? "" : " · 未规范化（不参与同步）"}
-                    </span>
-                    <button
-                      className="ghost-btn restore-btn"
-                      onClick={() => onInsertAttachment(a.rel_path, a.name)}
-                      title="在当前笔记光标处插入引用"
-                    >
-                      插入
-                    </button>
-                  </li>
+              <div className="attach-groups">
+                {groupAttachments(attachments, currentPath).map((g) => (
+                  <section className="attach-group" key={g.key}>
+                    <h4 className="attach-group-title" title={g.hint}>
+                      {g.title}
+                      <span className="attach-group-count">{g.items.length}</span>
+                      {g.current && <span className="attach-group-badge">当前</span>}
+                    </h4>
+                    <ul className="side-list attach-list">
+                      {g.items.map((a) => (
+                        <li key={a.rel_path}>
+                          <span className="side-item-title" title={a.rel_path}>
+                            {a.name}
+                          </span>
+                          <span className="side-item-sub">
+                            {fmtSize(a.size)}
+                            {a.cid ? "" : " · 未规范化（不参与同步）"}
+                          </span>
+                          <button
+                            className="ghost-btn restore-btn"
+                            onClick={() => onInsertAttachment(a.rel_path, a.name)}
+                            title="在当前笔记光标处插入引用"
+                          >
+                            插入
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
                 ))}
-              </ul>
+              </div>
             )}
           </>
         )}

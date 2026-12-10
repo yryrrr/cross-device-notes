@@ -15,6 +15,7 @@ import { THEMES, loadTheme, saveTheme } from "./themes";
 import { LanPanel } from "./components/LanPanel";
 import { ThemeMenu } from "./components/ThemeMenu";
 import { HeaderMenu, type HeaderAction } from "./components/HeaderMenu";
+import { relFromNote } from "./lib/paths";
 import {
   hasNativeBridge,
   installNativeBridge,
@@ -839,17 +840,26 @@ function App() {
         return;
       }
       const isImage = /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(name);
+      // 附件面板列的是库内全路径；正文要写相对这篇笔记目录的写法，
+      // 否则笔记挪到别的文件夹（或整库搬家）就断链。
+      const link = relFromNote(currentPath, relPath);
       const snippet = isImage
-        ? `![](${relPath})`
-        : `[${name}](${relPath})`;
+        ? `![](${link})`
+        : `[${name}](${link})`;
       editorRef.current?.insertMarkdown(snippet);
     },
     [currentPath]
   );
 
   // ---- M4: 附件导入 ----
+  // 图片落到「笔记名.assets/」，与笔记同目录（`notePath` 告诉后端落点）。
+  // 用 ref 取当前路径，避免每次切换笔记都重建这一串 useCallback。
   const importBlob = useCallback(async (name: string, dataBase64: string) => {
-    return invoke<ImportedAttachment>("import_attachment_bytes", { name, dataBase64 });
+    return invoke<ImportedAttachment>("import_attachment_bytes", {
+      name,
+      dataBase64,
+      notePath: currentPathRef.current,
+    });
   }, []);
 
   // 粘贴/拖拽进来的文件：逐个落盘到 attachments/，返回可插入的 Markdown
@@ -883,6 +893,7 @@ function App() {
           const imported = await invoke<ImportedAttachment>("localize_attachment_source", {
             source: src,
             name: null,
+            notePath: currentPathRef.current,
           });
           snippets.push(imported.markdown);
         } catch (e) {
@@ -905,6 +916,7 @@ function App() {
       setBusy(true);
       const imported = await invoke<ImportedAttachment>("import_attachment_file", {
         src: selected,
+        notePath: currentPath,
       });
       editorRef.current?.insertMarkdown(imported.markdown);
       setError("");
@@ -1665,6 +1677,7 @@ function App() {
                   ref={editorRef}
                   initialDoc={content}
                   vaultRoot={vault?.root ?? null}
+                  notePath={currentPath}
                   onChange={handleChange}
                   onWikiLink={onWikiLink}
                   onPasteFiles={importFiles}

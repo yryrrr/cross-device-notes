@@ -21,6 +21,13 @@ interface MarkdownEditorProps {
   onChange?: (doc: string) => void;
   /** 笔记库根目录，用于解析 Markdown 中的相对图片路径 */
   vaultRoot?: string | null;
+  /**
+   * 当前笔记相对库根的路径（`周报/50周.md`）。
+   *
+   * 图片与笔记一起存放（`周报/50周.assets/a.png`），正文里写的是相对**笔记目录**
+   * 的路径，所以解析基准是它而不是库根。
+   */
+  notePath?: string | null;
   /** 点击 `[[wiki-link]]` 时回调目标名（R8） */
   onWikiLink?: (target: string) => void;
   /**
@@ -126,6 +133,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
       initialDoc = "",
       onChange,
       vaultRoot = null,
+      notePath = null,
       onWikiLink,
       onPasteFiles,
       onPasteImageSources,
@@ -344,6 +352,7 @@ const MarkdownEditor = forwardRef<MarkdownEditorHandle, MarkdownEditorProps>(
         }),
         createMarkdownDecorations({
           vaultRoot,
+          notePath,
           onWikiLink: (target) => onWikiLinkRef.current?.(target),
         }),
         EditorView.lineWrapping,

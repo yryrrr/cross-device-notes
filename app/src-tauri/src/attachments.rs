@@ -1,14 +1,21 @@
 //! 附件（图片等）导入与本地管理（R2「图片」场景 + R4「数据所有权」的落地部分）。
 //!
 //! 设计取舍：
+//! - **图片跟着笔记走**：每篇笔记有自己的图片文件夹，与笔记**同目录、同名**，后缀
+//!   `.assets`。`周报/50周.md` 的图片就放 `周报/50周.assets/`。
+//!   这样在资源管理器里「笔记 + 它的图」永远挨着，删笔记顺手删文件夹不会漏，
+//!   把整个子目录拷给别人也自带图，不需要再去库根翻 `attachments/`。
 //! - **内容寻址命名**：文件落盘名是 `<cid16>-<原文件名>`，`cid16` = 内容 SHA-256 的前
 //!   16 个十六进制字符。同内容重复粘贴直接命中已有文件（天然去重），不同内容即使
 //!   同名也不会互相覆盖 —— 这就同时解决了「重名安全」和「同步冲突」两件事：附件是
 //!   不可变的，永远不存在两端各改一半需要合并的情况。
-//! - **库内相对路径**：Markdown 里写 `attachments/<cid16>-<name>`，跨设备打开是同一
-//!   个路径，不依赖任何绝对路径或盘符。
-//! - **不引入侧车数据库**：附件目录本身是唯一真相，`cid` 直接编码在文件名里，
+//! - **正文里是相对路径**：写 `./50周.assets/<cid16>-<name>`，相对的是笔记自己所在
+//!   的目录，跨设备、换盘符、整个库搬家都不需要改。
+//! - **不引入侧车数据库**：图片文件夹本身是唯一真相，`cid` 直接编码在文件名里，
 //!   不需要额外索引就能判断「这个文件对应哪份内容」。
+//!
+//! 兼容：早期版本把图片全放在库根 `attachments/`（相对路径 `./attachments/...`）。
+//! 那批文件原样保留、原样可读可同步，只是新粘贴的图不再往里塞（见 `attachment_dir`）。
 //!
 //! 边界：不做图片压缩/转码（那会改变用户原始数据，违背 R4）；不删除孤儿附件
 //! （正文里可能还有引用，删除权交给用户）。
@@ -26,9 +33,9 @@ use crate::vault::ATTACHMENTS_DIR;
 pub struct Imported {
     /// 落盘文件名（不含目录）
     pub name: String,
-    /// 相对库根路径，例如 `attachments/3f2a...-图.png`
+    /// 相对库根路径，例如 `周报/50周.assets/3f2a...-图.png`
     pub rel_path: String,
-    /// 可直接插入正文的 Markdown 片段
+    /// 可直接插入正文的 Markdown 片段（相对**笔记所在目录**的路径）
     pub markdown: String,
     /// 内容 id（SHA-256 前 16 位）
     pub cid: String,
@@ -42,16 +49,109 @@ pub struct Imported {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AttachmentInfo {
     pub name: String,
+    /// 相对库根路径（用 `/` 分隔），同步与删除都按它定位
     pub rel_path: String,
     pub cid: Option<String>,
     pub size: u64,
     /// 是否图片（前端决定用 `<img>` 预览还是文件链接）
     pub image: bool,
+    /// 宿主笔记的库内相对路径（例如 `周报/50周.md`）；库根 `attachments/` 里的
+    /// 历史附件为 `None`
+    pub note_path: Option<String>,
+    /// 宿主笔记的标题（列表里给人看，避免一屏 `cid-xxx.png`）
+    pub note_title: Option<String>,
 }
 
-/// 附件目录（库根下 `attachments/`）。
+/// 图片文件夹的后缀：`50周.md` → `50周.assets`
+pub const ASSETS_SUFFIX: &str = ".assets";
+
+impl Imported {
+    /// 写进正文的「相对笔记目录」路径，不带 `![]()` 外壳。
+    ///
+    /// 存量本地化（`localize.rs`）拿到的是 `rel_path`（库根相对），但正文里
+    /// 必须写相对笔记目录的形式，这里统一给出，免得两处各算一遍算错。
+    pub fn markdown_path(&self) -> String {
+        let (dir, name) = self
+            .rel_path
+            .rsplit_once('/')
+            .map(|(d, n)| (d, n))
+            .unwrap_or(("", self.rel_path.as_str()));
+        let last = dir.rsplit('/').next().unwrap_or(dir);
+        if last.is_empty() {
+            format!("./{name}")
+        } else {
+            format!("./{last}/{name}")
+        }
+    }
+}
+
+/// 由笔记路径推出它专属的图片文件夹名。
+///
+/// 取笔记文件名去 `.md` 再加 `.assets`，与笔记**同目录**。用文件名而不是标题：
+/// 标题随时可能改（`# 周报` → `# 本周周报`），文件名是稳定的磁盘身份，改标题
+/// 不会让文件夹与引用失联。
+pub fn assets_name(note_rel_path: &str) -> String {
+    let name = note_rel_path
+        .rsplit('/')
+        .next()
+        .unwrap_or(note_rel_path);
+    let stem = name.strip_suffix(".md").unwrap_or(name);
+    let stem = if stem.is_empty() { "note" } else { stem };
+    format!("{stem}{ASSETS_SUFFIX}")
+}
+
+/// 图片文件夹的库内相对路径：`周报/50周.md` → `周报/50周.assets`。
+pub fn assets_rel(note_rel_path: &str) -> String {
+    let dir = note_rel_path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let name = assets_name(note_rel_path);
+    if dir.is_empty() {
+        name
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+/// 图片文件夹的绝对路径。
+pub fn assets_dir_for(root: &Path, note_rel_path: &str) -> PathBuf {
+    root.join(assets_rel(note_rel_path).replace('/', std::path::MAIN_SEPARATOR_STR))
+}
+
+/// 历史附件目录（库根 `attachments/`）。
+///
+/// 新版本不再往里写，但**必须继续读**：老笔记的正文里是 `./attachments/xxx.png`，
+/// 那批文件就在这儿。删除/规范化/同步也都要覆盖它。
 pub fn attachment_dir(root: &Path) -> PathBuf {
     root.join(ATTACHMENTS_DIR)
+}
+
+/// 解析「这篇笔记的图片应该放哪儿」：有笔记走同名 `.assets`，没有（例如从
+/// 附件面板直接导入）退回历史 `attachments/`。
+fn target_dir(root: &Path, note_rel_path: &str) -> PathBuf {
+    if note_rel_path.trim().is_empty() {
+        attachment_dir(root)
+    } else {
+        assets_dir_for(root, note_rel_path)
+    }
+}
+
+/// 落盘目录的库内相对路径（`Imported.rel_path` 的前半段）。
+fn target_dir_rel(note_rel_path: &str) -> String {
+    if note_rel_path.trim().is_empty() {
+        ATTACHMENTS_DIR.to_string()
+    } else {
+        assets_rel(note_rel_path)
+    }
+}
+
+/// 正文里该写的相对路径前缀：与笔记同目录时是 `./50周.assets/`，
+/// 历史目录则是 `./attachments/`。
+fn markdown_prefix(note_rel_path: &str) -> String {
+    let dir = target_dir_rel(note_rel_path);
+    // 只有库根一层目录时写成 `./xxx/`，多种一层也仍是相对笔记目录的路径
+    match dir.rsplit_once('/') {
+        Some((_, last)) => format!("./{last}/"),
+        None => format!("./{dir}/"),
+    }
 }
 
 /// 内容哈希：SHA-256 十六进制小写，取前 16 位（64 bit，足够避免日常碰撞，
@@ -166,18 +266,22 @@ fn find_by_cid(dir: &Path, cid: &str) -> Option<String> {
     None
 }
 
-fn ensure_dir(root: &Path) -> Result<PathBuf, String> {
-    let dir = attachment_dir(root);
-    fs::create_dir_all(&dir).map_err(|e| format!("创建附件目录失败: {e}"))?;
+fn ensure_dir(root: &Path, note_rel_path: &str) -> Result<PathBuf, String> {
+    let dir = target_dir(root, note_rel_path);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建图片文件夹失败: {e}"))?;
     Ok(dir)
 }
 
 /// 校验附件名（只允许单层文件名），返回落盘绝对路径。
-fn join_checked(root: &Path, name: &str) -> Result<PathBuf, String> {
-    if name.is_empty() || name != bare_file_name(name) || name.contains("..") {
-        return Err(format!("非法的附件名: {name}"));
+///
+/// `rel_path` 可以是库根相对的完整路径（同步下载时用），也可以是单层文件名
+/// （历史接口的写法）。任何含 `..`、绝对路径或反斜杠穿越的写法一律拒绝。
+fn join_checked(root: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    let rel = rel_path.replace('\\', "/");
+    if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || rel.contains(':') {
+        return Err(format!("非法的附件路径: {rel_path}"));
     }
-    Ok(attachment_dir(root).join(name))
+    Ok(root.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR)))
 }
 
 /// 单个附件的大小上限（64 MiB）。
@@ -188,7 +292,15 @@ fn join_checked(root: &Path, name: &str) -> Result<PathBuf, String> {
 pub const MAX_ATTACHMENT_BYTES: usize = 64 * 1024 * 1024;
 
 /// 导入一段字节（剪贴板图片走这里）。
-pub fn import_bytes(root: &str, original_name: &str, bytes: &[u8]) -> Result<Imported, String> {
+///
+/// `note_rel_path` 是「这篇图片属于哪篇笔记」，决定落到哪个 `.assets` 文件夹；
+/// 传空串则退回历史 `attachments/`（附件面板直接导入、同步下载等场景）。
+pub fn import_bytes(
+    root: &str,
+    note_rel_path: &str,
+    original_name: &str,
+    bytes: &[u8],
+) -> Result<Imported, String> {
     if bytes.is_empty() {
         return Err("附件内容为空".to_string());
     }
@@ -200,14 +312,14 @@ pub fn import_bytes(root: &str, original_name: &str, bytes: &[u8]) -> Result<Imp
         ));
     }
     let root_path = PathBuf::from(root);
-    let dir = ensure_dir(&root_path)?;
+    let dir = ensure_dir(&root_path, note_rel_path)?;
     let cid = content_id(bytes);
 
-    // 同内容已在库里：直接复用已有文件，连名字都不改（避免两份同内容不同名）
+    // 同内容已在**这个文件夹**里：直接复用，连名字都不改（避免两份同内容不同名）
     if let Some(existing) = find_by_cid(&dir, &cid) {
         return Ok(Imported {
-            rel_path: format!("{ATTACHMENTS_DIR}/{existing}"),
-            markdown: format!("![](./{ATTACHMENTS_DIR}/{existing})"),
+            rel_path: format!("{}/{}", target_dir_rel(note_rel_path), existing),
+            markdown: format!("![]({}{})", markdown_prefix(note_rel_path), existing),
             name: existing,
             cid,
             size: bytes.len(),
@@ -222,8 +334,8 @@ pub fn import_bytes(root: &str, original_name: &str, bytes: &[u8]) -> Result<Imp
     fs::write(&tmp, bytes).map_err(|e| format!("写入附件失败: {e}"))?;
     fs::rename(&tmp, &path).map_err(|e| format!("落盘附件失败: {e}"))?;
     Ok(Imported {
-        rel_path: format!("{ATTACHMENTS_DIR}/{name}"),
-        markdown: format!("![](./{ATTACHMENTS_DIR}/{name})"),
+        rel_path: format!("{}/{}", target_dir_rel(note_rel_path), name),
+        markdown: format!("![]({}{})", markdown_prefix(note_rel_path), name),
         name,
         cid,
         size: bytes.len(),
@@ -232,7 +344,7 @@ pub fn import_bytes(root: &str, original_name: &str, bytes: &[u8]) -> Result<Imp
 }
 
 /// 导入一个已存在的本地文件（拖拽文件、或从「插入图片」对话框选中的文件）。
-pub fn import_file(root: &str, src: &str) -> Result<Imported, String> {
+pub fn import_file(root: &str, note_rel_path: &str, src: &str) -> Result<Imported, String> {
     let src_path = PathBuf::from(src);
     if !src_path.is_file() {
         return Err(format!("文件不存在: {src}"));
@@ -252,17 +364,58 @@ pub fn import_file(root: &str, src: &str) -> Result<Imported, String> {
         .file_name()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "attachment".to_string());
-    import_bytes(root, &name, &bytes)
+    import_bytes(root, note_rel_path, &name, &bytes)
 }
 
-/// 列出本地全部附件，按文件名排序（顺序稳定，便于同步对拍）。
+/// 列出库里全部附件，按「宿主笔记 → 文件名」排序。
+///
+/// 扫描对象是两种目录：每篇笔记的同名 `.assets/`（新规则），以及库根
+/// `attachments/`（历史遗留）。前者要能对应回笔记，列表里才不至于只有
+/// 一串 `cid-xxx.png`。
 pub fn list(root: &str) -> Result<Vec<AttachmentInfo>, String> {
-    let dir = attachment_dir(&PathBuf::from(root));
-    if !dir.is_dir() {
-        return Ok(Vec::new());
-    }
+    let root_path = PathBuf::from(root);
     let mut out = Vec::new();
-    let entries = fs::read_dir(&dir).map_err(|e| format!("读取附件目录失败: {e}"))?;
+
+    // ① 每篇笔记自己的 `.assets/`：顺手把笔记标题也取出来（列表要显示）
+    let mut notes = Vec::new();
+    crate::vault::collect_md_files(&root_path, &root_path, &mut notes);
+    for note in &notes {
+        let rel = crate::vault::relative_display(note, &root_path);
+        let dir = assets_dir_for(&root_path, &rel);
+        if !dir.is_dir() {
+            continue;
+        }
+        let title = fs::read_to_string(note)
+            .map(|body| crate::vault::extract_title(&body, &assets_name(&rel)))
+            .unwrap_or_else(|_| assets_name(&rel));
+        let dir_rel = assets_rel(&rel);
+        collect_dir(&dir, &dir_rel, Some((rel.clone(), title)), &mut out);
+    }
+
+    // ② 历史 `attachments/`：仍然列出、仍然可插入，只是不再往里写
+    let legacy = attachment_dir(&root_path);
+    if legacy.is_dir() {
+        collect_dir(&legacy, ATTACHMENTS_DIR, None, &mut out);
+    }
+
+    out.sort_by(|a, b| {
+        a.note_path
+            .cmp(&b.note_path)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    Ok(out)
+}
+
+/// 把一个目录里的文件收进 `out`，`dir_rel` 是它相对库根的路径。
+fn collect_dir(
+    dir: &Path,
+    dir_rel: &str,
+    owner: Option<(String, String)>,
+    out: &mut Vec<AttachmentInfo>,
+) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() {
@@ -277,13 +430,13 @@ pub fn list(root: &str) -> Result<Vec<AttachmentInfo>, String> {
         out.push(AttachmentInfo {
             cid: cid_of(&name),
             image: is_image(&name),
-            rel_path: format!("{ATTACHMENTS_DIR}/{name}"),
+            rel_path: format!("{dir_rel}/{name}"),
             name,
             size,
+            note_path: owner.as_ref().map(|(p, _)| p.clone()),
+            note_title: owner.as_ref().map(|(_, t)| t.clone()),
         });
     }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(out)
 }
 
 /// 把用户手工塞进 `attachments/` 的「随便命名」文件就地改名为内容寻址格式。
@@ -292,45 +445,57 @@ pub fn list(root: &str) -> Result<Vec<AttachmentInfo>, String> {
 /// 遗留的文件没有这个前缀，就必须补一次。幂等：已是内容寻址的直接跳过；
 /// 目标已存在（同内容重复）则删掉冗余的那份。
 pub fn normalize_names(root: &str) -> Result<usize, String> {
-    let dir = attachment_dir(&PathBuf::from(root));
-    if !dir.is_dir() {
-        return Ok(0);
-    }
+    let all = list(root)?;
     let mut renamed = 0usize;
-    let entries = fs::read_dir(&dir).map_err(|e| format!("读取附件目录失败: {e}"))?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || cid_of(&name).is_some() {
-            continue;
-        }
-        let Ok(bytes) = fs::read(&path) else { continue };
-        let cid = content_id(&bytes);
-        // 同内容的文件已在（可能叫别的名字）：删掉这份冗余，别留两份
-        if let Some(existing) = find_by_cid(&dir, &cid) {
-            if existing != name {
-                let _ = fs::remove_file(&path);
+    // 按目录分组：同一个文件夹里内容是唯一的，跨文件夹不合并（同名 `.assets`
+    // 各管各的笔记，把 A 的图搬去 B 反而会破坏「图片跟着笔记走」）
+    let mut by_dir: std::collections::BTreeMap<String, Vec<AttachmentInfo>> =
+        std::collections::BTreeMap::new();
+    for item in all {
+        let dir = item
+            .rel_path
+            .rsplit_once('/')
+            .map(|(d, _)| d.to_string())
+            .unwrap_or_default();
+        by_dir.entry(dir).or_default().push(item);
+    }
+
+    for (dir_rel, items) in by_dir {
+        let dir = PathBuf::from(root).join(dir_rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        for item in items {
+            if item.cid.is_some() {
+                continue;
             }
-            continue;
+            let path = dir.join(&item.name);
+            let Ok(bytes) = fs::read(&path) else { continue };
+            let cid = content_id(&bytes);
+            // 同内容的文件已在（可能叫别的名字）：删掉这份冗余，别留两份
+            if let Some(existing) = find_by_cid(&dir, &cid) {
+                if existing != item.name {
+                    let _ = fs::remove_file(&path);
+                }
+                continue;
+            }
+            let target = dir.join(target_name(&cid, &item.name));
+            if target == path || target.exists() {
+                continue;
+            }
+            fs::rename(&path, &target).map_err(|e| format!("重命名附件失败: {e}"))?;
+            renamed += 1;
         }
-        let target = dir.join(target_name(&cid, &name));
-        if target == path || target.exists() {
-            continue;
-        }
-        fs::rename(&path, &target).map_err(|e| format!("重命名附件失败: {e}"))?;
-        renamed += 1;
     }
     Ok(renamed)
 }
 
-/// 扫描「没人引用的附件」（M4 遗留：删除笔记后附件成了孤儿文件）。
+/// 扫描「没人引用的附件」。
 ///
-/// 判定方式：附件目录是唯一真相，把库里所有 `.md` 正文读出来，凡是文件名
-/// 在正文里一次都没出现的附件就算孤儿。只读、不删——正文里可能有被用户
-/// 临时删掉但还想找回的引用，删除权交给用户显式操作。
+/// 判定方式：把库里所有 `.md` 正文读出来，附件文件名在正文里一次都没出现的
+/// 就算孤儿。只读、不删——正文里可能有被用户临时删掉但还想找回的引用，
+/// 删除权交给用户显式操作。
+///
+/// 注意文件名匹配是「只按文件名」而不是完整路径：图片跟着笔记走以后，同一份
+/// 内容可能出现在多个 `.assets/` 里（各篇都贴了同一张图）。按文件名判断不会
+/// 误报——只要有任何一篇还在引用，它就不是孤儿。
 pub fn orphans(root: &str) -> Result<Vec<AttachmentInfo>, String> {
     let all = list(root)?;
     if all.is_empty() {
@@ -357,21 +522,105 @@ pub fn orphans(root: &str) -> Result<Vec<AttachmentInfo>, String> {
 }
 
 /// 删除一个孤儿附件（调用方应先确认它确实没被引用，比如来自 `orphans`）。
-pub fn remove_orphan(root: &str, name: &str) -> Result<(), String> {
-    let path = join_checked(&PathBuf::from(root), name)?;
-    fs::remove_file(&path).map_err(|e| format!("删除附件 {name} 失败: {e}"))
+///
+/// 接受相对库根的完整路径（`周报/50周.assets/xxx.png`），也接受历史接口传的
+/// 单层文件名（此时按库根 `attachments/` 处理）。
+pub fn remove_orphan(root: &str, rel_path: &str) -> Result<(), String> {
+    let path = resolve_rel(root, rel_path)?;
+    fs::remove_file(&path).map_err(|e| format!("删除附件 {rel_path} 失败: {e}"))
 }
 
-/// 读某个附件（同步上传用）。
-pub fn read_bytes(root: &str, name: &str) -> Result<Vec<u8>, String> {
-    let path = join_checked(&PathBuf::from(root), name)?;
-    fs::read(&path).map_err(|e| format!("读取附件 {name} 失败: {e}"))
+/// 附件路径归一化：单层文件名视为历史 `attachments/` 下的文件。
+fn resolve_rel(root: &str, rel_path: &str) -> Result<PathBuf, String> {
+    let rel = rel_path.replace('\\', "/");
+    let rel = if rel.contains('/') {
+        rel
+    } else {
+        format!("{ATTACHMENTS_DIR}/{rel}")
+    };
+    join_checked(&PathBuf::from(root), &rel)
 }
 
-/// 写某个附件（同步下载用）。只接受单层合法文件名。
-pub fn write_bytes(root: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
-    let dir = ensure_dir(&PathBuf::from(root))?;
-    let path = join_checked(&PathBuf::from(root), name)?;
+/// 读某个附件（预览、同步上传用）。
+pub fn read_bytes(root: &str, rel_path: &str) -> Result<Vec<u8>, String> {
+    let path = resolve_rel(root, rel_path)?;
+    fs::read(&path).map_err(|e| format!("读取附件 {rel_path} 失败: {e}"))
+}
+
+/// 这个附件是否已经存在于库里（同步下载前判重，省一次读写与一次解密）。
+pub fn rel_exists(root: &str, rel_path: &str) -> bool {
+    match resolve_rel(root, rel_path) {
+        Ok(path) => path.is_file(),
+        Err(_) => false,
+    }
+}
+
+/// 按「库根相对路径」读一个附件——**只给读取展示用**（局域网网页端看图）。
+///
+/// 和 `read_bytes` 的区别：这个函数把范围收得更死。`read_bytes` 的入参来自我们
+/// 自己（同步、预览），而这里的入参来自**网络请求的查询字符串**，必须假设它是
+/// 恶意的：
+/// - 只认 `<某目录>/<名字>.assets/<文件名>` 和 `attachments/<文件名>` 两种形态，
+///   也就是「附件区」里的文件；笔记正文、`.note-app` 侧车、配置一律读不到；
+/// - canonicalize 之后再比一次前缀，堵住符号链接指到库外的路子；
+/// - 单文件仍受 `MAX_ATTACHMENT_BYTES` 限制。
+pub fn read_asset(root: &str, rel_path: &str) -> Result<Vec<u8>, String> {
+    let rel = rel_path.replace('\\', "/");
+    if rel.is_empty() || rel.contains("..") || rel.starts_with('/') || rel.contains(':') {
+        return Err("非法的图片路径".to_string());
+    }
+    // 形态校验：最后两段必须是 `<xxx.assets>/<file>` 或 `attachments/<file>`
+    let parts: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
+    if parts.len() < 2 {
+        return Err("非法的图片路径".to_string());
+    }
+    let dir = parts[parts.len() - 2];
+    let in_assets = dir.ends_with(ASSETS_SUFFIX);
+    let in_legacy = dir == ATTACHMENTS_DIR;
+    if !in_assets && !in_legacy {
+        return Err("只能读取附件目录里的文件".to_string());
+    }
+    // `.assets` 必须与某篇笔记同名（避免有人拿它当任意目录读取的口子）
+    if in_assets {
+        let stem = &dir[..dir.len() - ASSETS_SUFFIX.len()];
+        if stem.is_empty() || stem.starts_with('.') {
+            return Err("非法的图片路径".to_string());
+        }
+    }
+
+    let root_path = PathBuf::from(root);
+    let path = join_checked(&root_path, &rel)?;
+    if !path.is_file() {
+        return Err(format!("图片不存在: {rel}"));
+    }
+    let size = path.metadata().map(|m| m.len()).unwrap_or(0);
+    if size > MAX_ATTACHMENT_BYTES as u64 {
+        return Err("图片过大".to_string());
+    }
+    // 防符号链接逃逸：真实路径必须仍在库内
+    let canon_root = root_path
+        .canonicalize()
+        .map_err(|e| format!("笔记库路径不可用: {e}"))?;
+    let canon = path
+        .canonicalize()
+        .map_err(|e| format!("图片路径不可用: {e}"))?;
+    if !canon.starts_with(&canon_root) {
+        return Err("非法的图片路径".to_string());
+    }
+    fs::read(&canon).map_err(|e| format!("读取图片 {rel} 失败: {e}"))
+}
+
+/// 写某个附件（同步下载用）。`rel_path` 必须是库根相对路径，不允许穿越。
+pub fn write_bytes(root: &str, rel_path: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = resolve_rel(root, rel_path)?;
+    let Some(dir) = path.parent() else {
+        return Err(format!("非法的附件路径: {rel_path}"));
+    };
+    fs::create_dir_all(dir).map_err(|e| format!("创建图片文件夹失败: {e}"))?;
+    let name = path
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
     let tmp = dir.join(format!(".{name}.tmp"));
     fs::write(&tmp, bytes).map_err(|e| format!("写入附件失败: {e}"))?;
     fs::rename(&tmp, &path).map_err(|e| format!("落盘附件失败: {e}"))
@@ -385,7 +634,12 @@ pub fn write_bytes(root: &str, name: &str, bytes: &[u8]) -> Result<(), String> {
 /// 只接受两种来源：`data:` 内联（直接解码）与 `http(s)://`（下载后落盘）。
 /// 其余（相对路径、`file:` 等）由调用方自己判断，这里直接报错，避免误把
 /// 本机任意路径读成附件。
-pub fn localize_source(root: &str, source: &str, hint_name: &str) -> Result<Imported, String> {
+pub fn localize_source(
+    root: &str,
+    note_rel_path: &str,
+    source: &str,
+    hint_name: &str,
+) -> Result<Imported, String> {
     let src = source.trim();
     if src.is_empty() {
         return Err("图片地址为空".to_string());
@@ -406,7 +660,7 @@ pub fn localize_source(root: &str, source: &str, hint_name: &str) -> Result<Impo
         } else {
             hint_name.to_string()
         };
-        return import_bytes(root, &name, &bytes);
+        return import_bytes(root, note_rel_path, &name, &bytes);
     }
     if !(src.starts_with("http://") || src.starts_with("https://")) {
         return Err(format!("不支持的图片地址: {src}"));
@@ -418,7 +672,7 @@ pub fn localize_source(root: &str, source: &str, hint_name: &str) -> Result<Impo
     } else {
         hint_name.to_string()
     };
-    import_bytes(root, &name, &bytes)
+    import_bytes(root, note_rel_path, &name, &bytes)
 }
 
 /// 下载远程图片。带上限、超时与 UA（不少站点对无 UA 的请求直接 403）。
@@ -549,7 +803,7 @@ mod tests {
     fn localize_data_url_decodes_and_lands_in_attachments_dir() {
         let t = TempRoot::new("dataurl");
         // "hello" 的 base64
-        let imported = localize_source(&t.root_str(), "data:image/x-blob;base64,aGVsbG8=", "")
+        let imported = localize_source(&t.root_str(), "", "data:image/x-blob;base64,aGVsbG8=", "")
             .unwrap();
         assert_eq!(imported.size, 5);
         assert!(imported.name.ends_with(".png"), "未知 MIME 应退回 png: {}", imported.name);
@@ -560,9 +814,9 @@ mod tests {
     fn localize_rejects_non_http_and_plain_paths() {
         let t = TempRoot::new("rejects");
         // 相对路径/本机路径不该被当成可下载地址
-        assert!(localize_source(&t.root_str(), "./attachments/a.png", "").is_err());
-        assert!(localize_source(&t.root_str(), "C:\\tmp\\a.png", "").is_err());
-        assert!(localize_source(&t.root_str(), "data:image/png;base64", "").is_err());
+        assert!(localize_source(&t.root_str(), "", "./attachments/a.png", "").is_err());
+        assert!(localize_source(&t.root_str(), "", "C:\\tmp\\a.png", "").is_err());
+        assert!(localize_source(&t.root_str(), "", "data:image/png;base64", "").is_err());
     }
 
     #[test]
@@ -584,7 +838,7 @@ mod tests {
     #[test]
     fn import_bytes_creates_content_addressed_file() {
         let t = TempRoot::new("import");
-        let imported = import_bytes(&t.root_str(), "图片 1.png", b"\x89PNG-fake").unwrap();
+        let imported = import_bytes(&t.root_str(), "", "图片 1.png", b"\x89PNG-fake").unwrap();
         assert!(imported.cid.len() == 16);
         assert_eq!(imported.name, format!("{}-图片-1.png", imported.cid));
         assert_eq!(imported.rel_path, format!("attachments/{}", imported.name));
@@ -598,12 +852,12 @@ mod tests {
     #[test]
     fn same_content_dedupes_and_different_content_with_same_name_does_not_clobber() {
         let t = TempRoot::new("dedupe");
-        let a = import_bytes(&t.root_str(), "shot.png", b"AAA").unwrap();
-        let b = import_bytes(&t.root_str(), "shot.png", b"AAA").unwrap();
+        let a = import_bytes(&t.root_str(), "", "shot.png", b"AAA").unwrap();
+        let b = import_bytes(&t.root_str(), "", "shot.png", b"AAA").unwrap();
         assert!(b.deduped, "同内容必须命中已有文件");
         assert_eq!(a.name, b.name);
 
-        let c = import_bytes(&t.root_str(), "shot.png", b"BBB").unwrap();
+        let c = import_bytes(&t.root_str(), "", "shot.png", b"BBB").unwrap();
         assert_ne!(a.name, c.name, "内容不同则文件名必须不同");
         assert!(!c.deduped);
         // 两份都在，谁都没被覆盖
@@ -614,7 +868,7 @@ mod tests {
     #[test]
     fn file_name_is_sanitized_and_cannot_escape_attachments_dir() {
         let t = TempRoot::new("traversal");
-        let imported = import_bytes(&t.root_str(), "../../evil name.png", b"X").unwrap();
+        let imported = import_bytes(&t.root_str(), "", "../../evil name.png", b"X").unwrap();
         assert!(!imported.name.contains('/'));
         assert!(!imported.name.contains(".."));
         assert!(imported.name.ends_with("-evil-name.png"));
@@ -630,7 +884,7 @@ mod tests {
         let t = TempRoot::new("importfile");
         let src = t.dir.join("原始 图.PNG");
         fs::write(&src, b"PNGDATA").unwrap();
-        let imported = import_file(&t.root_str(), src.to_str().unwrap()).unwrap();
+        let imported = import_file(&t.root_str(), "", src.to_str().unwrap()).unwrap();
         assert!(imported.name.ends_with("-原始-图.png"), "实际: {}", imported.name);
         assert!(is_image(&imported.name));
         assert_eq!(imported.size, 7);
@@ -639,7 +893,7 @@ mod tests {
     #[test]
     fn normalize_names_renames_legacy_files_and_is_idempotent() {
         let t = TempRoot::new("normalize");
-        let dir = ensure_dir(&t.dir).unwrap();
+        let dir = ensure_dir(&t.dir, "").unwrap();
         fs::write(dir.join("旧图片.png"), b"LEGACY").unwrap();
         let first = normalize_names(&t.root_str()).unwrap();
         assert_eq!(first, 1);
@@ -654,8 +908,8 @@ mod tests {
     #[test]
     fn normalize_names_drops_duplicate_content() {
         let t = TempRoot::new("normalize-dup");
-        let dir = ensure_dir(&t.dir).unwrap();
-        let imported = import_bytes(&t.root_str(), "a.png", b"SAME").unwrap();
+        let dir = ensure_dir(&t.dir, "").unwrap();
+        let imported = import_bytes(&t.root_str(), "", "a.png", b"SAME").unwrap();
         fs::write(dir.join("复制品.png"), b"SAME").unwrap();
         normalize_names(&t.root_str()).unwrap();
         let listed = list(&t.root_str()).unwrap();
@@ -676,7 +930,7 @@ mod tests {
     #[test]
     fn empty_content_is_rejected() {
         let t = TempRoot::new("empty");
-        assert!(import_bytes(&t.root_str(), "x.png", b"").is_err());
+        assert!(import_bytes(&t.root_str(), "", "x.png", b"").is_err());
     }
 
     #[test]
@@ -697,8 +951,8 @@ mod tests {
     fn orphans_reports_only_unreferenced_files() {
         let t = TempRoot::new("orphans");
         let root = t.root_str();
-        let used = import_bytes(&root, "用到.png", b"USED-BYTES").unwrap();
-        let unused = import_bytes(&root, "没人用.png", b"ORPHAN-BYTES").unwrap();
+        let used = import_bytes(&root, "", "用到.png", b"USED-BYTES").unwrap();
+        let unused = import_bytes(&root, "", "没人用.png", b"ORPHAN-BYTES").unwrap();
 
         crate::vault::write_note(
             &root,
@@ -731,7 +985,7 @@ mod tests {
         f.set_len(MAX_ATTACHMENT_BYTES as u64 + 1).unwrap();
         drop(f);
 
-        let err = import_file(&root, &big.display().to_string()).unwrap_err();
+        let err = import_file(&root, "", &big.display().to_string()).unwrap_err();
         assert!(err.contains("附件过大"), "错误应说明超过上限，实际: {err}");
         assert!(list(&root).unwrap().is_empty());
     }

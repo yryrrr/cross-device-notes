@@ -422,7 +422,7 @@ pub fn extract_title(content: &str, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_string())
 }
 
-fn relative_display(path: &Path, base: &Path) -> String {
+pub(crate) fn relative_display(path: &Path, base: &Path) -> String {
     path.strip_prefix(base)
         .unwrap_or(path)
         .to_string_lossy()
@@ -920,6 +920,35 @@ fn is_sidecar_path(rel: &str) -> bool {
 }
 
 /// 递归复制目录（只复制文件，跳过侧车目录）。
+/// 找出库里所有 `<笔记名>.assets/` 目录（当前附件规则）。
+///
+/// 只有与某篇笔记同名、且确实有文件的 `.assets` 才算：空目录不值得导出，
+/// 用户手工建的同名文件夹也不该被当成附件区。
+fn collect_asset_dirs(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == SIDECAR_DIR || name.starts_with('.') {
+            continue;
+        }
+        if name.ends_with(crate::attachments::ASSETS_SUFFIX) {
+            // 同级的 `<笔记名>.md` 存在才算「这篇笔记的图片夹」
+            let stem = &name[..name.len() - crate::attachments::ASSETS_SUFFIX.len()];
+            if dir.join(format!("{stem}.md")).is_file() {
+                out.push(path);
+            }
+            continue;
+        }
+        collect_asset_dirs(&path, out);
+    }
+}
+
 fn copy_tree(src: &Path, dst: &Path) -> Result<usize, String> {
     let mut count = 0;
     let Ok(entries) = fs::read_dir(src) else {
@@ -975,15 +1004,24 @@ pub fn export_vault(root: &str, dest: &str) -> Result<ExportReport, String> {
         }
     }
 
-    // 2. 复制附件（库根的 attachments/ 以及任意非 .md 普通文件）
-    let attachments = if root_path.join(ATTACHMENTS_DIR).is_dir() {
-        let src = root_path.join(ATTACHMENTS_DIR);
+    // 2. 复制附件：每篇笔记同目录下的 `<笔记名>.assets/`（当前规则）与库根
+    //    `attachments/`（历史规则）。导出后的目录结构与库里一致，正文里的
+    //    `./xx.assets/yy.png` 相对链接在新位置照样能解析。
+    let mut attachments = 0usize;
+    let mut asset_dirs: Vec<PathBuf> = Vec::new();
+    collect_asset_dirs(&root_path, &mut asset_dirs);
+    for src in &asset_dirs {
+        let rel = relative_display(src, &root_path);
+        let dst = dest_path.join(rel.replace('/', std::path::MAIN_SEPARATOR_STR));
+        fs::create_dir_all(&dst).map_err(|e| format!("创建附件目录失败: {e}"))?;
+        attachments += copy_tree(src, &dst)?;
+    }
+    let legacy = root_path.join(ATTACHMENTS_DIR);
+    if legacy.is_dir() {
         let dst = dest_path.join(ATTACHMENTS_DIR);
         fs::create_dir_all(&dst).map_err(|e| format!("创建附件目录失败: {e}"))?;
-        copy_tree(&src, &dst)?
-    } else {
-        0
-    };
+        attachments += copy_tree(&legacy, &dst)?;
+    }
 
     // 3. 元数据快照：标签与双链（不是真相，只是便于迁移的索引）
     let mut tag_rows: Vec<serde_json::Value> = Vec::new();

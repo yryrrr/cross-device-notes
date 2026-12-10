@@ -664,7 +664,7 @@ fn search_fts(conn: &Connection, q: &str, limit: usize) -> Result<Vec<SearchHit>
     let mut stmt = conn
         .prepare(
             r#"
-            SELECT f.note_id, f.title, snippet(notes_fts, 1, '', '', '…', 24) AS snip,
+            SELECT f.note_id, f.title, snippet(notes_fts, 2, '', '', '…', 24) AS snip,
                    n.path
             FROM notes_fts f
             LEFT JOIN notes n ON n.note_id = f.note_id
@@ -817,6 +817,29 @@ mod tests {
         let hits = search(&conn, "会议记录", 10).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].path, "a.md");
+    }
+
+    /// FTS 命中时摘要要取自**正文**，不能取自标题。
+    ///
+    /// `snippet(notes_fts, 1, …)` 的第 1 列是 title，正文是第 2 列。取错列时
+    /// 搜索结果每条摘要都等于标题，用户看不到关键词上下文，也没法判断该点哪条。
+    #[test]
+    fn search_snippet_comes_from_body_not_title() {
+        let t = TempVault::new("snippet-col");
+        let mut conn = open(&t.root_str()).unwrap();
+        seed(
+            &mut conn,
+            "a.md",
+            "周报",
+            "# 周报\n\n上周用 harbor 部署了新的采集服务，回归通过",
+        );
+
+        let hits = search(&conn, "harbor", 10).unwrap();
+        assert_eq!(hits.len(), 1);
+        let snip = &hits[0].snippet;
+        assert!(snip.contains("harbor"), "摘要里应有命中词，实际: {snip}");
+        // 摘要必须来自正文：正文独有的词能出现，标题本身不该是整段摘要
+        assert_ne!(snip.trim(), "周报", "摘要不该取成标题");
     }
 
     #[test]

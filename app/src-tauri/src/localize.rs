@@ -1,9 +1,12 @@
-//! 把正文里的「网络图片 / 内联 base64 图片」搬进库内 `attachments/`，并改写为相对路径。
+//! 把正文里的「网络图片 / 内联 base64 图片」搬进笔记自己的图片文件夹，并改写为相对路径。
 //!
 //! 为什么单独做：需求是「插进来的图片一定要落在库里、用库内地址引用」——只有落盘
 //! 才能随库一起打包搬走，也才不会因为原站删图、断网、剪贴板残留失效。粘贴路径在
 //! 前端即时处理；这个模块负责**存量笔记**：用户早期粘进来的 `![](https://...)` 或
 //! `![](data:image/png;base64,...)` 一键改写。
+//!
+//! 落点：图片进 `笔记名.assets/`（与笔记同目录），正文里写成 `./笔记名.assets/xxx`
+//! ——相对的是笔记自己所在目录，换设备、搬库都不用改。
 //!
 //! 边界：只在用户显式调用时跑（要联网、可能很慢），不做后台定时任务；单张失败
 //! 不阻断整篇，逐条回报失败原因，让用户自己决定要不要手工处理。
@@ -168,11 +171,11 @@ fn parse_html_img_src(body: &str, at: usize) -> Option<(usize, usize)> {
     Some((start, start + end_rel))
 }
 
-/// 把一篇笔记里所有远程/内联图片搬进 `attachments/` 并改写为相对路径。
+/// 把一篇笔记里所有远程/内联图片搬进它的 `.assets/` 并改写为相对路径。
 ///
 /// 返回改写后的正文与统计；**不落盘**，由调用方（命令层）决定何时写回，
 /// 方便前端先给用户看结果再保存。
-pub fn localize_body(root: &str, body: &str) -> LocalizeReport {
+pub fn localize_body(root: &str, note_rel_path: &str, body: &str) -> LocalizeReport {
     let ranges = find_image_sources(body);
     let mut replaced = 0usize;
     let mut skipped = 0usize;
@@ -185,9 +188,10 @@ pub fn localize_body(root: &str, body: &str) -> LocalizeReport {
             skipped += 1;
             continue;
         }
-        match attachments::localize_source(root, src, "") {
+        match attachments::localize_source(root, note_rel_path, src, "") {
             Ok(imported) => {
-                out.replace_range(start..end, &imported.rel_path);
+                // rel_path 是库根相对的；正文里要的是相对**笔记目录**的写法
+                out.replace_range(start..end, &imported.markdown_path());
                 replaced += 1;
             }
             Err(e) => failed.push(Failure {
@@ -217,7 +221,7 @@ fn shorten(src: &str) -> String {
 /// 直接对一个笔记文件做本地化并写回磁盘（命令层用）。
 pub fn localize_note(root: &str, rel_path: &str) -> Result<LocalizeReport, String> {
     let body = crate::vault::read_note(root, rel_path)?;
-    let report = localize_body(root, &body);
+    let report = localize_body(root, rel_path, &body);
     if report.changed {
         // 走统一写入链路：快照历史 + 更新索引/FTS/标签/双链 + CRDT
         crate::write_note_at(root, rel_path, &report.body)?;
@@ -301,17 +305,25 @@ mod tests {
     #[test]
     fn rewrites_inline_data_url_and_keeps_local_links() {
         let t = TempRoot::new("data");
+        crate::vault::create_vault(&t.root()).unwrap();
         let body = "![a](./attachments/keep.png)\n\n![b](data:image/png;base64,aGVsbG8=)\n";
-        let report = localize_body(&t.root(), body);
+        crate::vault::write_note(&t.root(), "笔记.md", body).unwrap();
+        let report = localize_body(&t.root(), "笔记.md", body);
         assert_eq!(report.replaced, 1);
         assert_eq!(report.skipped, 1);
         assert!(report.failed.is_empty());
         assert!(report.changed);
         assert!(report.body.contains("./attachments/keep.png"), "本地链接不该被动");
         assert!(!report.body.contains("data:image"), "内联地址应被替换掉");
+        // 图片落在**笔记自己**的文件夹里，正文写相对笔记目录的路径
+        assert!(
+            report.body.contains("./笔记.assets/"),
+            "应写进笔记同名文件夹，实际: {}",
+            report.body
+        );
         let listed = attachments::list(&t.root()).unwrap();
         assert_eq!(listed.len(), 1);
-        assert!(report.body.contains(&listed[0].rel_path));
+        assert_eq!(listed[0].note_path.as_deref(), Some("笔记.md"));
     }
 
     #[test]
@@ -319,7 +331,7 @@ mod tests {
         let t = TempRoot::new("fail");
         // 非 http/data 之外的远程地址会失败（这里用一个必然失败的 http 地址端口）
         let body = "![x](data:image/png;base64,bm90LWJhc2U2NA==) ![y](https://127.0.0.1:1/none.png)";
-        let report = localize_body(&t.root(), body);
+        let report = localize_body(&t.root(), "笔记.md", body);
         assert_eq!(report.replaced, 1, "第一张应成功");
         assert_eq!(report.failed.len(), 1, "第二张应记入失败");
         assert!(report.body.contains("127.0.0.1"), "失败的地址必须原样保留");

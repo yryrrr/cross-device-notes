@@ -701,6 +701,9 @@ fn export_vault_zip(app: tauri::AppHandle, state: State<'_, OpenVault>) -> Resul
 
 /// 导入一段字节作为附件（前端粘贴剪贴板图片时用）。
 ///
+/// `note_path` 是当前笔记，图片会落到它与同名的 `.assets/` 文件夹里；不传则退回
+/// 库根 `attachments/`（历史行为，附件面板直接导入时用）。
+///
 /// `name` 只作提示用途，落盘名由内容哈希决定，因此同内容不会重复写盘。
 /// 走 base64 而不是 `Vec<u8>`：Tauri 的命令参数是 JSON 序列化的，数字数组的
 /// 体积约为原始字节的 3.5 倍，base64 只要 1.34 倍——粘贴 10MB 截图的差别很明显。
@@ -709,6 +712,7 @@ fn import_attachment_bytes(
     state: State<'_, OpenVault>,
     name: String,
     data_base64: String,
+    note_path: Option<String>,
 ) -> Result<attachments::Imported, String> {
     let root = current_root(&state)?;
     use base64::Engine;
@@ -718,7 +722,7 @@ fn import_attachment_bytes(
     if bytes.is_empty() {
         return Err("附件内容为空".to_string());
     }
-    attachments::import_bytes(&root, &name, &bytes)
+    attachments::import_bytes(&root, note_path.as_deref().unwrap_or(""), &name, &bytes)
 }
 
 /// 导入一个已存在的本地文件作为附件（拖拽文件或「插入图片」对话框）。
@@ -726,9 +730,10 @@ fn import_attachment_bytes(
 fn import_attachment_file(
     state: State<'_, OpenVault>,
     src: String,
+    note_path: Option<String>,
 ) -> Result<attachments::Imported, String> {
     let root = current_root(&state)?;
-    attachments::import_file(&root, &src)
+    attachments::import_file(&root, note_path.as_deref().unwrap_or(""), &src)
 }
 
 /// 列出库内全部附件。
@@ -738,7 +743,7 @@ fn list_attachments(state: State<'_, OpenVault>) -> Result<Vec<attachments::Atta
     attachments::list(&root)
 }
 
-/// 把一个远程/内联图片地址搬进 `attachments/`，返回可直接插入正文的 Markdown。
+/// 把一个远程/内联图片地址搬进笔记的 `.assets/`，返回可直接插入正文的 Markdown。
 ///
 /// 粘进编辑器时就调用它：剪贴板里的图不一定有文件句柄（网页、微信、Word 复制
 /// 出来的常常只是 `data:` 或一个 URL），只有落到库里才不会丢。
@@ -747,9 +752,15 @@ fn localize_attachment_source(
     state: State<'_, OpenVault>,
     source: String,
     name: Option<String>,
+    note_path: Option<String>,
 ) -> Result<attachments::Imported, String> {
     let root = current_root(&state)?;
-    attachments::localize_source(&root, &source, name.as_deref().unwrap_or(""))
+    attachments::localize_source(
+        &root,
+        note_path.as_deref().unwrap_or(""),
+        &source,
+        name.as_deref().unwrap_or(""),
+    )
 }
 
 /// 把一篇笔记里所有远程/内联图片搬进库内并改写正文（写回磁盘）。

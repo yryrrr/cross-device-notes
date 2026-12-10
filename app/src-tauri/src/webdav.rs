@@ -160,6 +160,50 @@ pub trait RemoteStore {
 /// 天生无冲突：同步只需要「缺什么补什么」，不存在合并问题。
 const ATTACHMENTS_SUBDIR: &str = "attachments";
 
+/// 把「库根相对的附件路径」压成远端的单层文件名（「云端键」）。
+///
+/// 本地附件现在跟着笔记分文件夹（`周报/50周.assets/<cid>-图.png`），但 WebDAV
+/// 各家服务器对嵌套目录的 MKCOL/PROPFIND 支持参差不齐，逐层建目录既慢又容易在
+/// 某些盘（坚果云、群晖）上失败。所以远端仍然是一层平铺，用 `~1` 代表 `/`、
+/// `~0` 代表本身的 `~` —— 解码是单向确定的，任何含裸 `~` 的名字都不是我们的
+/// 文件名（见 `cloud_rel`），天然起到过滤外来文件的作用。
+///
+/// 为什么不用百分号编码：`%` 在 URL 里还要再编码一次，两层转义很容易出错，
+/// 而且 `~` 在 Windows/macOS/Linux 的文件名和 URL 里都是安全字符。
+pub fn cloud_key(rel_path: &str) -> String {
+    rel_path.replace('~', "~0").replace('/', "~1")
+}
+
+/// `cloud_key` 的逆运算；不是本应用的命名则返回 `None`。
+pub fn cloud_rel(key: &str) -> Option<String> {
+    let mut out = String::with_capacity(key.len());
+    let mut chars = key.chars();
+    while let Some(c) = chars.next() {
+        if c != '~' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('0') => out.push('~'),
+            Some('1') => out.push('/'),
+            // 裸 `~` 或未知转义：不是我们写的键，拒绝
+            _ => return None,
+        }
+    }
+    if out.is_empty() || out.contains("..") || out.starts_with('/') {
+        return None;
+    }
+    Some(out)
+}
+
+/// 单层文件名对应的库根相对路径（历史平铺时期的名字）。
+///
+/// 早期版本把附件直接放在库根 `attachments/` 下，远端也用同样的名字。为了让
+/// 老用户升级后仍能拉到旧图，没有 `~1` 的名字一律按 `attachments/<name>` 解释。
+pub fn legacy_rel(key: &str) -> String {
+    format!("{ATTACHMENTS_SUBDIR}/{key}")
+}
+
 /// 本地目录远端（用于单测、以及「第三方同步目录」=本地文件夹/iCloud/坚果云映射盘的场景）。
 pub struct LocalDirRemote {
     dir: PathBuf,
@@ -542,8 +586,10 @@ fn parse_attachment_entries(xml: &str) -> Vec<RemoteEntry> {
         }
         let name = href.rsplit('/').next().unwrap_or(href);
         // 只保留本应用认得的附件命名（`<cid>-<name>`），避免把服务器上的
-        // 其他文件（例如别人放的 README）同步进来。
-        if crate::attachments::cid_of(name).is_none() {
+        // 其他文件（例如别人放的 README）同步进来。云端键把目录压进了名字
+        // （`周报~150周.assets~1<cid>-图.png`），所以取最后一段再判。
+        let bare = name.rsplit("~1").next().unwrap_or(name);
+        if crate::attachments::cid_of(bare).is_none() {
             continue;
         }
         let etag = extract_tag_text(block, "getetag")
@@ -857,17 +903,30 @@ fn sync_attachments(
     let local = crate::attachments::list(root)?;
     let remote_entries = remote.list_attachments()?;
 
-    // 只同步内容寻址的文件名（`<cid>-<原名>`）。用户手工拷进 attachments/ 的
+    // 只同步内容寻址的文件名（`<cid>-<原名>`）。用户手工拷进附件目录的
     // 「随便命名」文件不参与同步——它的名字里没有内容哈希，既无法去重，
     // 也无法在另一台设备上判断是否同一份。这类文件走「规范化附件」命令处理。
     let syncable: Vec<&crate::attachments::AttachmentInfo> =
         local.iter().filter(|a| a.cid.is_some()).collect();
     report.attachments_skipped = local.len() - syncable.len();
 
+    // 远端键（平铺）↔ 本地库根相对路径。远端列出的是 `cloud_key`，
+    // 这里一次性算好，下面两侧对拍都按它比。
+    let local_keys: std::collections::HashSet<String> =
+        syncable.iter().map(|a| cloud_key(&a.rel_path)).collect();
+
     // ① 远端有、本地没有 → 下载（E2EE 时解密后落明文）
     for entry in &remote_entries {
-        if syncable.iter().any(|a| a.name == entry.id) {
+        if local_keys.contains(&entry.id) {
             continue;
+        }
+        // 老版本的平铺名字没有 `~1`，按历史路径还原；解析不出来的直接跳过
+        let rel = match cloud_rel(&entry.id) {
+            Some(rel) => rel,
+            None => legacy_rel(&entry.id),
+        };
+        if crate::attachments::rel_exists(root, &rel) {
+            continue; // 本地已有同一份（例如两边各自导入过），不必再写
         }
         let Some(raw) = remote.read_attachment(&entry.id)? else {
             continue; // 列出来却在读时消失（另一端刚删），跳过即可
@@ -876,21 +935,26 @@ fn sync_attachments(
             Some(c) => c.open(&raw)?,
             None => raw,
         };
-        crate::attachments::write_bytes(root, &entry.id, &plain)?;
+        // 下载下来的路径可能指向一个本端还不存在的笔记文件夹，write_bytes 会
+        // 逐个建目录——否则 `周报/50周.assets/x.png` 会因为没有 `周报` 而失败。
+        crate::attachments::write_bytes(root, &rel, &plain)?;
         report.attachments_pulled += 1;
     }
 
     // ② 本地有、远端没有 → 上传（E2EE 时加密后出本机）
+    let remote_ids: std::collections::HashSet<&str> =
+        remote_entries.iter().map(|e| e.id.as_str()).collect();
     for item in &syncable {
-        if remote_entries.iter().any(|e| e.id == item.name) {
+        let key = cloud_key(&item.rel_path);
+        if remote_ids.contains(key.as_str()) {
             continue;
         }
-        let plain = crate::attachments::read_bytes(root, &item.name)?;
+        let plain = crate::attachments::read_bytes(root, &item.rel_path)?;
         let payload = match cipher {
             Some(c) => c.seal(&plain)?,
             None => plain,
         };
-        remote.write_attachment(&item.name, &payload)?;
+        remote.write_attachment(&key, &payload)?;
         report.attachments_pushed += 1;
     }
 
@@ -1371,8 +1435,11 @@ mod tests {
     #[test]
     fn sync_uploads_local_attachments() {
         let (t, _id) = seed_vault("att-upload", "带图");
-        crate::attachments::import_bytes(&t.root_str(), "截图.png", b"\x89PNG-fake-bytes")
-            .unwrap();
+        let imported =
+            crate::attachments::import_bytes(&t.root_str(), "带图.md", "截图.png", b"\x89PNG-fake-bytes")
+                .unwrap();
+        // 图片落在笔记同名的 `.assets/` 里，而不是库根
+        assert_eq!(imported.rel_path, format!("带图.assets/{}", imported.name));
 
         let remote = LocalDirRemote::new(&t.remote);
         let report = sync_with_remote(&t.root_str(), &remote).unwrap();
@@ -1381,7 +1448,8 @@ mod tests {
 
         let remote_files = remote.list_attachments().unwrap();
         assert_eq!(remote_files.len(), 1);
-        assert!(remote_files[0].id.ends_with("-截图.png"));
+        // 远端是平铺的云端键：目录用 `~1` 表示
+        assert_eq!(remote_files[0].id, format!("带图.assets~1{}", imported.name));
     }
 
     /// 远端已有的附件要能拉到本地（另一台设备的图不再裂）。
@@ -1390,7 +1458,7 @@ mod tests {
         let src = TempVault::new("att-src");
         crate::vault::create_vault(&src.root_str()).unwrap();
         let imported =
-            crate::attachments::import_bytes(&src.root_str(), "图.png", b"png-data").unwrap();
+            crate::attachments::import_bytes(&src.root_str(), "", "图.png", b"png-data").unwrap();
         let remote = LocalDirRemote::new(&src.remote);
         let first = sync_with_remote(&src.root_str(), &remote).unwrap();
         assert_eq!(first.attachments_pushed, 1);
@@ -1405,7 +1473,7 @@ mod tests {
         assert_eq!(local.len(), 1);
         assert_eq!(local[0].name, imported.name);
         assert_eq!(
-            crate::attachments::read_bytes(&dst.root_str(), &imported.name).unwrap(),
+            crate::attachments::read_bytes(&dst.root_str(), &imported.rel_path).unwrap(),
             b"png-data"
         );
     }
@@ -1414,7 +1482,7 @@ mod tests {
     #[test]
     fn sync_attachments_are_idempotent() {
         let (t, _id) = seed_vault("att-idem", "幂等");
-        crate::attachments::import_bytes(&t.root_str(), "a.png", b"aaa").unwrap();
+        crate::attachments::import_bytes(&t.root_str(), "", "a.png", b"aaa").unwrap();
         let remote = LocalDirRemote::new(&t.remote);
 
         let first = sync_with_remote(&t.root_str(), &remote).unwrap();
@@ -1431,7 +1499,7 @@ mod tests {
         let src = TempVault::new("att-e2ee-src");
         crate::vault::create_vault(&src.root_str()).unwrap();
         let imported =
-            crate::attachments::import_bytes(&src.root_str(), "秘密.png", b"SECRET-IMAGE-BYTES")
+            crate::attachments::import_bytes(&src.root_str(), "", "秘密.png", b"SECRET-IMAGE-BYTES")
                 .unwrap();
 
         let salt = crate::crypto::random_salt();
@@ -1440,8 +1508,9 @@ mod tests {
         let report = sync_with_remote_cipher(&src.root_str(), &remote, Some(&cipher)).unwrap();
         assert_eq!(report.attachments_pushed, 1);
 
-        // 远端必须是密文，且不含原始字节片段
-        let raw = remote.read_attachment(&imported.name).unwrap().unwrap();
+        // 远端必须是密文，且不含原始字节片段（云端键已把目录压进名字）
+        let key = cloud_key(&imported.rel_path);
+        let raw = remote.read_attachment(&key).unwrap().unwrap();
         assert!(
             crate::crypto::is_encrypted(&raw),
             "远端附件必须是密文，实际开头: {:?}",
@@ -1451,7 +1520,7 @@ mod tests {
 
         // 本地附件仍是明文原件
         assert_eq!(
-            crate::attachments::read_bytes(&src.root_str(), &imported.name).unwrap(),
+            crate::attachments::read_bytes(&src.root_str(), &imported.rel_path).unwrap(),
             b"SECRET-IMAGE-BYTES"
         );
 
@@ -1463,7 +1532,7 @@ mod tests {
             sync_with_remote_cipher(&dst.root_str(), &remote, Some(&dst_cipher)).unwrap();
         assert_eq!(report.attachments_pulled, 1);
         assert_eq!(
-            crate::attachments::read_bytes(&dst.root_str(), &imported.name).unwrap(),
+            crate::attachments::read_bytes(&dst.root_str(), &imported.rel_path).unwrap(),
             b"SECRET-IMAGE-BYTES"
         );
     }
