@@ -570,7 +570,13 @@ body,
    但把边框改用 --border-soft、表头底色改用 --bg-code 的半透明叠加，
    好让它在深浅两套主题下都不至于黑成一块。 */
 .markdown-editor .cm-md-tableview {
-  padding: 0.5em 0;
+  /* 外框只管两件事：给绝对定位的 `+` 按钮当定位基准，以及左右各留 10px
+     让骑在边缘的圆钮不探出正文。**不设 overflow**——插入条要向两侧探出，
+     一旦这里可滚动，这 9px 就会变成一条假的横向滚动条。真正滚动的是内层。 */
+  padding: 0.5em 10px;
+  position: relative;
+}
+.markdown-editor .cm-md-tbl-scroll {
   overflow-x: auto;
 }
 .markdown-editor .cm-md-tableview table {
@@ -581,13 +587,14 @@ body,
 }
 .markdown-editor .cm-md-tableview th,
 .markdown-editor .cm-md-tableview td {
-  /* 用 --border 而不是 --border-soft：后者在浅色主题下几乎和白底融在一起，
-     表格看起来像没有格子。格子边界是表格最核心的可读性来源，值得加深。 */
-  border: 1px solid var(--border);
-  /* Typora 的 6px 13px 上下偏紧、左右偏松，中文字形高，改成 em 更好缩放 */
-  padding: 0.42em 0.8em;
-  vertical-align: top;
-  line-height: 1.6;
+  /* 边框收到 --border-soft：Typora 的表格是靠「留白 + 极淡的格线」分隔，
+     不是靠粗黑框。--border 在中英混排、多行单元格里会显成一堆硬方块。 */
+  border: 1px solid var(--border-soft);
+  /* 上下比左右松：Typora 的 6px 13px 换算成 em 后，中文行高才有呼吸感 */
+  padding: 0.55em 0.85em;
+  /* 垂直居中而不是顶对齐：单元格里换行后，顶对齐会让整行看起来歪着 */
+  vertical-align: middle;
+  line-height: 1.55;
   /* 单元格会切到 contenteditable，这里给出可编辑的视觉提示 */
   outline: none;
 }
@@ -597,15 +604,15 @@ body,
   text-align: left;
   white-space: nowrap;
 }
-/* 表头与首行的分界：Typora 靠表头缺少下边框+整行底色分隔，
-   这里加一道略重的线，深浅主题下都读得出「这是表头」。 */
+/* 表头与表体的分界：整行底色已经区分开了，再加一道浅色重线即可。
+   不跟 Typora 一样完全去掉下边框——去掉后深浅主题里表头会「飘」在表体上。 */
 .markdown-editor .cm-md-tableview thead tr:last-child th {
-  border-bottom: 2px solid var(--border);
+  border-bottom: 1px solid var(--border);
 }
-/* 斑马纹让宽表横向读起来不串行；用半透明叠加而不是写死颜色，
-   深色主题下不会变成两块突兀的灰。 */
+/* 斑马纹让宽表横向读起来不串行。压到 28% 是因为目标是「隐约可辨」，
+   45% 在深色主题下已经能看出两道明显的灰带，反而更花。 */
 .markdown-editor .cm-md-tableview tbody tr:nth-child(even) {
-  background: color-mix(in srgb, var(--bg-code) 45%, transparent);
+  background: color-mix(in srgb, var(--bg-code) 28%, transparent);
 }
 /* 鼠标掠过整行给一点底色：宽表格里能一直看清自己读到哪一行 */
 .markdown-editor .cm-md-tableview tbody tr:hover {
@@ -659,9 +666,7 @@ body,
 
    为什么不用 opacity 而是 visibility：透明但仍可点击的按钮会变成
    「看不见的地雷」，鼠标掠过表头时意外插进一列却毫无预兆。 */
-.markdown-editor .cm-md-tableview {
-  position: relative;
-}
+/* 定位基准已写在主规则里（见上方 `position: relative`），此处不再重复 */
 .markdown-editor .cm-md-tbl-colbar,
 .markdown-editor .cm-md-tbl-rowbar {
   position: absolute;
@@ -671,10 +676,16 @@ body,
   transition: opacity 0.12s ease;
 }
 .markdown-editor .cm-md-tableview:hover .cm-md-tbl-colbar,
-.markdown-editor .cm-md-tableview:hover .cm-md-tbl-rowbar,
-/* 焦点在表格里时也显示：纯键盘用户看不到 hover */
-.markdown-editor .cm-md-tableview:focus-within .cm-md-tbl-colbar,
-.markdown-editor .cm-md-tableview:focus-within .cm-md-tbl-rowbar {
+.markdown-editor .cm-md-tableview:hover .cm-md-tbl-rowbar {
+  opacity: 1;
+}
+/* 键盘用户：Tab 到某个 `+` 时才点亮它所在的那一条。
+   这里**故意不用 `:focus-within`**——光标停在单元格里编辑时，整张表的
+   插入条会一次性全亮（一张 7 列表就有十几个蓝圈糊在表头上），而此刻
+   用户恰恰不需要加行加列。Typora 同样是「鼠标靠近才出现」。
+   用 :has() 精确到「被聚焦的那个按钮所在的条」，而不是整表。 */
+.markdown-editor .cm-md-tbl-colbar:has(.cm-md-tbl-plus:focus-visible),
+.markdown-editor .cm-md-tbl-rowbar:has(.cm-md-tbl-plus:focus-visible) {
   opacity: 1;
 }
 

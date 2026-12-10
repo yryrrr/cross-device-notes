@@ -134,8 +134,20 @@ export class TableWidget extends WidgetType {
     const wrap = document.createElement("div");
     wrap.className = "cm-md-tableview";
     (wrap as unknown as Record<string, LiveRows>)[LIVE] = { rows: this.opts.rows };
-    wrap.appendChild(this.buildTable(view, wrap));
-    this.attachGutters(view, wrap);
+
+    // 表格套一层滚动容器，悬浮插入条放在它**外面**。
+    //
+    // 为什么必须分层：插入条是绝对定位的圆钮，靠 `translate(-50%, -50%)` 骑在
+    // 单元格边缘上，天然要向两侧各探出 9px。如果它们和表格共用同一个
+    // `overflow-x: auto` 容器，这 9px 就会被算进 scrollWidth——实测
+    // client=966 / scroll=975 / table=946，表格本身一行都没超，表下面却
+    // 硬生生多出一条横向滚动条，每张表都有。
+    // 分开之后，超宽时只有表格在滚动层里滚，按钮层不参与滚动区计算。
+    const scroller = document.createElement("div");
+    scroller.className = "cm-md-tbl-scroll";
+    scroller.appendChild(this.buildTable(view, wrap));
+    wrap.appendChild(scroller);
+    this.attachGutters(view, wrap, scroller);
 
     // 右键菜单要能作用到表格上。
     // `ignoreEvent()` 返回 true 之后，CodeMirror 的 `eventBelongsToEditor` 会判定
@@ -187,7 +199,8 @@ export class TableWidget extends WidgetType {
    */
   updateDOM(dom: HTMLElement, view: EditorView): boolean {
     void view;
-    const table = dom.firstElementChild as HTMLTableElement | null;
+    // `toDOM` 之后 wrap 的第一个子节点是滚动层，表格在它里面
+    const table = dom.querySelector("table") as HTMLTableElement | null;
     if (!table) return false;
     const trs = Array.from(table.rows);
     if (trs.length !== this.opts.rows.length) return false;
@@ -393,8 +406,8 @@ export class TableWidget extends WidgetType {
    * `getBoundingClientRect()` 全是 0，按它算出来的偏移会把按钮堆在左上角。
    * CodeMirror 在 `toDOM()` 返回后同步插入节点，所以 rAF 里测量是安全的。
    */
-  private attachGutters(view: EditorView, wrap: HTMLElement): void {
-    const table = wrap.querySelector("table");
+  private attachGutters(view: EditorView, wrap: HTMLElement, scroller: HTMLElement): void {
+    const table = scroller.querySelector("table");
     if (!table) return;
 
     const colBar = document.createElement("div");
